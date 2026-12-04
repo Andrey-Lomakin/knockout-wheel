@@ -1,31 +1,52 @@
 import { layoutLabels, type LabelLayout } from '../wheelText';
 import {
   hexToRgba,
+  WHEEL_AMBIENT,
   WHEEL_DIMMED_LABEL_COLOR,
+  WHEEL_EXTRUSION_RATIO,
   WHEEL_LABEL_COLOR,
   WHEEL_LABEL_PADDING,
+  WHEEL_LIGHT_DIR,
+  WHEEL_LIGHT_INTENSITY,
+  WHEEL_TILT,
+  WHEEL_TOP_EPSILON,
   wheelLabelFont,
   wheelRadius,
   type WheelColor,
 } from '../wheelTheme';
 import type { WheelRenderer, WheelScene } from './types';
-import { buildWheelGeometry, geometryKey, labelQuad } from './webgl2Geometry';
+import { computeMvp } from './webgl2Camera';
+import { buildExtrudedWheel, geometryKey, labelQuad } from './webgl2Geometry';
 import { TextureCache } from './textureCache';
 
 const SHAPE_VERTEX_SHADER = `#version 300 es
-in vec2 a_position;
+in vec3 a_position;
+in vec3 a_normal;
 in vec4 a_color;
+uniform mat4 u_mvp;
 uniform float u_cos;
 uniform float u_sin;
-uniform float u_halfSize;
+uniform float u_tiltCos;
+uniform float u_tiltSin;
+uniform vec3 u_lightDir;
+uniform float u_ambient;
+uniform float u_intensity;
 out vec4 v_color;
 void main() {
-  vec2 rotated = vec2(
-    a_position.x * u_cos - a_position.y * u_sin,
-    a_position.x * u_sin + a_position.y * u_cos
+  vec3 n = vec3(
+    a_normal.x * u_cos - a_normal.y * u_sin,
+    a_normal.x * u_sin + a_normal.y * u_cos,
+    a_normal.z
   );
-  gl_Position = vec4(rotated.x / u_halfSize, -rotated.y / u_halfSize, 0.0, 1.0);
-  v_color = a_color;
+  n = vec3(
+    n.x,
+    n.y * u_tiltCos - n.z * u_tiltSin,
+    n.y * u_tiltSin + n.z * u_tiltCos
+  );
+  float diffuse = max(dot(normalize(n), normalize(u_lightDir)), 0.0);
+  float light = u_ambient + diffuse * u_intensity;
+  v_color = vec4(a_color.rgb * light, a_color.a);
+  gl_Position = u_mvp * vec4(a_position, 1.0);
 }`;
 
 const SHAPE_FRAGMENT_SHADER = `#version 300 es
@@ -37,18 +58,12 @@ void main() {
 }`;
 
 const LABEL_VERTEX_SHADER = `#version 300 es
-in vec2 a_position;
+in vec3 a_position;
 in vec2 a_uv;
-uniform float u_cos;
-uniform float u_sin;
-uniform float u_halfSize;
+uniform mat4 u_mvp;
 out vec2 v_uv;
 void main() {
-  vec2 rotated = vec2(
-    a_position.x * u_cos - a_position.y * u_sin,
-    a_position.x * u_sin + a_position.y * u_cos
-  );
-  gl_Position = vec4(rotated.x / u_halfSize, -rotated.y / u_halfSize, 0.0, 1.0);
+  gl_Position = u_mvp * vec4(a_position, 1.0);
   v_uv = a_uv;
 }`;
 
@@ -71,20 +86,26 @@ const MAX_RESTORE_ATTEMPTS = 3;
 /** Столько разных подписей без текстуры считаем систематическим сбоем. */
 const MAX_TEXTURE_FAILURES = 8;
 
-interface RotationUniforms {
-  cos: WebGLUniformLocation;
-  sin: WebGLUniformLocation;
-  halfSize: WebGLUniformLocation;
+interface MvpUniform {
+  mvp: WebGLUniformLocation;
 }
 
-interface ShapeResources extends RotationUniforms {
+interface ShapeResources extends MvpUniform {
   program: WebGLProgram;
   buffer: WebGLBuffer;
   position: number;
+  normal: number;
   color: number;
+  cos: WebGLUniformLocation;
+  sin: WebGLUniformLocation;
+  tiltCos: WebGLUniformLocation;
+  tiltSin: WebGLUniformLocation;
+  lightDir: WebGLUniformLocation;
+  ambient: WebGLUniformLocation;
+  intensity: WebGLUniformLocation;
 }
 
-interface LabelResources extends RotationUniforms {
+interface LabelResources extends MvpUniform {
   program: WebGLProgram;
   buffer: WebGLBuffer;
   position: number;
@@ -283,24 +304,38 @@ export function createWebgl2Renderer(
     const shapeProgram = createProgram(gl, SHAPE_VERTEX_SHADER, SHAPE_FRAGMENT_SHADER);
     const labelProgram = createProgram(gl, LABEL_VERTEX_SHADER, LABEL_FRAGMENT_SHADER);
 
+    const shape: ShapeResources = {
+      program: shapeProgram,
+      buffer: must(gl.createBuffer(), 'Не удалось создать буфер'),
+      position: attribLocation(gl, shapeProgram, 'a_position'),
+      normal: attribLocation(gl, shapeProgram, 'a_normal'),
+      color: attribLocation(gl, shapeProgram, 'a_color'),
+      mvp: uniformLocation(gl, shapeProgram, 'u_mvp'),
+      cos: uniformLocation(gl, shapeProgram, 'u_cos'),
+      sin: uniformLocation(gl, shapeProgram, 'u_sin'),
+      tiltCos: uniformLocation(gl, shapeProgram, 'u_tiltCos'),
+      tiltSin: uniformLocation(gl, shapeProgram, 'u_tiltSin'),
+      lightDir: uniformLocation(gl, shapeProgram, 'u_lightDir'),
+      ambient: uniformLocation(gl, shapeProgram, 'u_ambient'),
+      intensity: uniformLocation(gl, shapeProgram, 'u_intensity'),
+    };
+
+    // Освещение и наклон постоянны — задаём один раз на программу.
+    gl.useProgram(shapeProgram);
+    gl.uniform1f(shape.tiltCos, Math.cos(WHEEL_TILT));
+    gl.uniform1f(shape.tiltSin, Math.sin(WHEEL_TILT));
+    gl.uniform3f(shape.lightDir, WHEEL_LIGHT_DIR[0], WHEEL_LIGHT_DIR[1], WHEEL_LIGHT_DIR[2]);
+    gl.uniform1f(shape.ambient, WHEEL_AMBIENT);
+    gl.uniform1f(shape.intensity, WHEEL_LIGHT_INTENSITY);
+
     return {
-      shape: {
-        program: shapeProgram,
-        buffer: must(gl.createBuffer(), 'Не удалось создать буфер'),
-        position: attribLocation(gl, shapeProgram, 'a_position'),
-        color: attribLocation(gl, shapeProgram, 'a_color'),
-        cos: uniformLocation(gl, shapeProgram, 'u_cos'),
-        sin: uniformLocation(gl, shapeProgram, 'u_sin'),
-        halfSize: uniformLocation(gl, shapeProgram, 'u_halfSize'),
-      },
+      shape,
       label: {
         program: labelProgram,
         buffer: must(gl.createBuffer(), 'Не удалось создать буфер'),
         position: attribLocation(gl, labelProgram, 'a_position'),
         uv: attribLocation(gl, labelProgram, 'a_uv'),
-        cos: uniformLocation(gl, labelProgram, 'u_cos'),
-        sin: uniformLocation(gl, labelProgram, 'u_sin'),
-        halfSize: uniformLocation(gl, labelProgram, 'u_halfSize'),
+        mvp: uniformLocation(gl, labelProgram, 'u_mvp'),
         texture: uniformLocation(gl, labelProgram, 'u_texture'),
         color: uniformLocation(gl, labelProgram, 'u_color'),
       },
@@ -333,46 +368,57 @@ export function createWebgl2Renderer(
     options.onFatalError?.();
   }
 
-  function setRotationUniforms(
-    uniforms: RotationUniforms,
-    rotation: number,
-    size: number,
-  ): void {
-    gl.uniform1f(uniforms.cos, Math.cos(rotation));
-    gl.uniform1f(uniforms.sin, Math.sin(rotation));
-    gl.uniform1f(uniforms.halfSize, size / 2);
+  function setMvp(uniforms: MvpUniform, scene: WheelScene): void {
+    gl.uniformMatrix4fv(uniforms.mvp, false, computeMvp(scene.size, scene.rotation));
   }
 
   function drawShapes(scene: WheelScene): void {
     if (!resources) return;
     const radius = wheelRadius(scene.size);
-    const key = geometryKey(scene.segments, radius, scene.dimmedIndex);
+    const height = radius * WHEEL_EXTRUSION_RATIO;
+    const key = geometryKey(scene.segments, radius, height, scene.dimmedIndex);
     const { shape } = resources;
 
     gl.useProgram(shape.program);
     gl.bindBuffer(gl.ARRAY_BUFFER, shape.buffer);
     if (key !== geometryCacheKey) {
-      const geometry = buildWheelGeometry(scene.segments, radius, scene.dimmedIndex);
-      const vertexCount = geometry.positions.length / 2;
-      const data = new Float32Array(vertexCount * 6);
+      const geometry = buildExtrudedWheel(
+        scene.segments,
+        radius,
+        height,
+        scene.dimmedIndex,
+      );
+      const vertexCount = geometry.positions.length / 3;
+      // position(3) + normal(3) + color(4) = 10 float на вершину.
+      const data = new Float32Array(vertexCount * 10);
       for (let i = 0; i < vertexCount; i++) {
-        data[i * 6] = geometry.positions[i * 2];
-        data[i * 6 + 1] = geometry.positions[i * 2 + 1];
-        data[i * 6 + 2] = geometry.colors[i * 4];
-        data[i * 6 + 3] = geometry.colors[i * 4 + 1];
-        data[i * 6 + 4] = geometry.colors[i * 4 + 2];
-        data[i * 6 + 5] = geometry.colors[i * 4 + 3];
+        const offset = i * 10;
+        data[offset] = geometry.positions[i * 3];
+        data[offset + 1] = geometry.positions[i * 3 + 1];
+        data[offset + 2] = geometry.positions[i * 3 + 2];
+        data[offset + 3] = geometry.normals[i * 3];
+        data[offset + 4] = geometry.normals[i * 3 + 1];
+        data[offset + 5] = geometry.normals[i * 3 + 2];
+        data[offset + 6] = geometry.colors[i * 4];
+        data[offset + 7] = geometry.colors[i * 4 + 1];
+        data[offset + 8] = geometry.colors[i * 4 + 2];
+        data[offset + 9] = geometry.colors[i * 4 + 3];
       }
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
       geometryCacheKey = key;
       geometryVertexCount = vertexCount;
     }
 
+    const stride = 40;
     gl.enableVertexAttribArray(shape.position);
-    gl.vertexAttribPointer(shape.position, 2, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(shape.position, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(shape.normal);
+    gl.vertexAttribPointer(shape.normal, 3, gl.FLOAT, false, stride, 12);
     gl.enableVertexAttribArray(shape.color);
-    gl.vertexAttribPointer(shape.color, 4, gl.FLOAT, false, 24, 8);
-    setRotationUniforms(shape, scene.rotation, scene.size);
+    gl.vertexAttribPointer(shape.color, 4, gl.FLOAT, false, stride, 24);
+    gl.uniform1f(shape.cos, Math.cos(scene.rotation));
+    gl.uniform1f(shape.sin, Math.sin(scene.rotation));
+    setMvp(shape, scene);
     gl.drawArrays(gl.TRIANGLES, 0, geometryVertexCount);
   }
 
@@ -433,8 +479,12 @@ export function createWebgl2Renderer(
       return;
     }
 
+    const radius = wheelRadius(scene.size);
+    const topZ = radius * WHEEL_EXTRUSION_RATIO + WHEEL_TOP_EPSILON;
+
     // Все квады подписей — в один буфер и один upload за кадр.
-    const data = new Float32Array(drawable.length * 6 * 4);
+    // position(3) + uv(2) = 5 float на вершину.
+    const data = new Float32Array(drawable.length * 6 * 5);
     let offset = 0;
     for (const { item, entry } of drawable) {
       const quad = labelQuad(
@@ -443,10 +493,13 @@ export function createWebgl2Renderer(
         entry.width,
         entry.height,
         entry.padding,
+        4,
+        topZ,
       );
       for (let i = 0; i < 6; i++) {
-        data[offset++] = quad.positions[i * 2];
-        data[offset++] = quad.positions[i * 2 + 1];
+        data[offset++] = quad.positions[i * 3];
+        data[offset++] = quad.positions[i * 3 + 1];
+        data[offset++] = quad.positions[i * 3 + 2];
         data[offset++] = quad.uvs[i * 2];
         data[offset++] = quad.uvs[i * 2 + 1];
       }
@@ -454,22 +507,25 @@ export function createWebgl2Renderer(
 
     const { label } = resources;
     gl.useProgram(label.program);
-    setRotationUniforms(label, scene.rotation, scene.size);
+    setMvp(label, scene);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(label.texture, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, label.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    const stride = 20;
     gl.enableVertexAttribArray(label.position);
-    gl.vertexAttribPointer(label.position, 2, gl.FLOAT, false, 16, 0);
+    gl.vertexAttribPointer(label.position, 3, gl.FLOAT, false, stride, 0);
     gl.enableVertexAttribArray(label.uv);
-    gl.vertexAttribPointer(label.uv, 2, gl.FLOAT, false, 16, 8);
+    gl.vertexAttribPointer(label.uv, 2, gl.FLOAT, false, stride, 12);
 
+    gl.depthMask(false);
     for (let i = 0; i < drawable.length; i++) {
       gl.bindTexture(gl.TEXTURE_2D, drawable[i].entry.texture);
       const color = drawable[i].item.dimmed ? DIMMED_LABEL : WHITE;
       gl.uniform4f(label.color, color.r, color.g, color.b, color.a);
       gl.drawArrays(gl.TRIANGLES, i * 6, 6);
     }
+    gl.depthMask(true);
   }
 
   function draw(scene: WheelScene): void {
@@ -485,11 +541,15 @@ export function createWebgl2Renderer(
     }
     gl.viewport(0, 0, pixels, pixels);
     gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (scene.segments.length === 0) return;
 
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
     drawShapes(scene);
     drawLabels(scene, dpr);
   }

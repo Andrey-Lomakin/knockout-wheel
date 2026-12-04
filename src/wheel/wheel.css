@@ -146,6 +146,22 @@
   box-shadow: none;
 }
 
+/* WebGL2-вид: силуэт — наклонённый цилиндр, поэтому круглый клип и тень не подходят. */
+.wheel-wrap.is-webgl .wheel-canvas {
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(0 14px 18px rgba(0, 0, 0, 0.45));
+}
+
+.wheel-wrap.is-webgl.is-empty .wheel-canvas {
+  filter: none;
+}
+
+/* Центр верхней грани наклонённого колеса выше центра канваса на ~(1 - cos α) / 2. */
+.wheel-wrap.is-webgl .spin-btn {
+  top: calc(50% - var(--wheel-size) * 0.03);
+}
+
 .wheel-wrap.is-empty .wheel-pointer {
   display: none;
 }

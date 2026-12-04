@@ -136,7 +136,11 @@ export default function Wheel({
   const effectiveRenderer = resolveRenderer(renderer);
 
   return (
-    <div className={`wheel-wrap ${isEmpty ? 'is-empty' : ''}`}>
+    <div
+      className={`wheel-wrap ${isEmpty ? 'is-empty' : ''} ${
+        effectiveRenderer === 'webgl2' ? 'is-webgl' : ''
+      }`}
+    >
       <WheelCanvas
         key={effectiveRenderer}
         renderer={effectiveRenderer}

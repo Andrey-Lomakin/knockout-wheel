@@ -12,6 +12,12 @@ vi.mock('../lib/memes', () => ({
   pickRandomVideo: (list: string[]) => list[0],
 }));
 
+// jsdom не даёт WebGL2, поэтому поддержку подменяем, чтобы проверить класс сцены.
+vi.mock('./renderers/webglSupport', () => ({
+  supportsWebGL2: () => true,
+  resolveRenderer: (requested: 'canvas2d' | 'webgl2') => requested,
+}));
+
 function wheelParticipants(...names: string[]): WheelParticipant[] {
   return names.map((name, i) => ({ id: `p${i}`, name, weight: 1 }));
 }
@@ -271,6 +277,22 @@ describe('Wheel — реакция на сигнал спина', () => {
     });
 
     expect(props.onSpinStart).not.toHaveBeenCalled();
+  });
+});
+
+describe('Wheel — рендерер', () => {
+  it('помечает сцену классом is-webgl при выборе WebGL2', async () => {
+    const { container } = renderWheel({ renderer: 'webgl2' });
+    await flush();
+
+    expect(container.querySelector('.wheel-wrap.is-webgl')).not.toBeNull();
+  });
+
+  it('не добавляет is-webgl для Canvas 2D', async () => {
+    const { container } = renderWheel({ renderer: 'canvas2d' });
+    await flush();
+
+    expect(container.querySelector('.wheel-wrap.is-webgl')).toBeNull();
   });
 });
 

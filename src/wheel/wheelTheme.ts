@@ -34,6 +34,27 @@ export const WHEEL_RADIUS_INSET = 2;
 
 export const wheelRadius = (size: number): number => size / 2 - WHEEL_RADIUS_INSET;
 
+/** Толщина колеса как доля радиуса (WebGL2-вид). */
+export const WHEEL_EXTRUSION_RATIO = 0.1;
+
+/** Наклон камеры от вертикали (рад). */
+export const WHEEL_TILT = (25 * Math.PI) / 180;
+
+/** Затемнение внешней боковой стенки относительно цвета сегмента. */
+export const WHEEL_RIM_SHADE = 0.68;
+
+/** Направленный свет (вид сверху-слева) в координатах камеры. */
+export const WHEEL_LIGHT_DIR: readonly [number, number, number] = [-0.35, -0.5, 0.8];
+
+/** Ambient-составляющая освещения. */
+export const WHEEL_AMBIENT = 0.75;
+
+/** Интенсивность направленного света (ambient + intensity ≤ 1). */
+export const WHEEL_LIGHT_INTENSITY = 0.55;
+
+/** Смещение границ/подписей над верхней гранью, чтобы не z-fight-ить. */
+export const WHEEL_TOP_EPSILON = 0.5;
+
 export const WHEEL_BASE_COLOR = '#1e293b';
 export const WHEEL_DIMMED_COLOR = '#334155';
 export const WHEEL_BORDER_COLOR = '#0f172a';
