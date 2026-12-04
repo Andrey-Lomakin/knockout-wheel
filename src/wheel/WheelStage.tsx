@@ -3,6 +3,7 @@ import type { Announcement } from '../game/model';
 import Wheel from './Wheel';
 import WheelControls from './WheelControls';
 import ResultPanel from './ResultPanel';
+import './wheel.css';
 
 interface WheelStageProps {
   participants: WheelParticipant[];
