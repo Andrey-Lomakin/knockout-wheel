@@ -5,7 +5,7 @@ import { computeElimination, nextAutoAction, selectPodium } from './model';
 import type { Announcement } from './model';
 import { celebratePlace, celebrateWinner } from '../lib/confetti';
 import useLatest from '../hooks/useLatest';
-import type { Participant, Weight, WheelParticipant } from './types';
+import type { Participant, RendererKind, Weight, WheelParticipant } from './types';
 
 /**
  * Вся логика игры «Колесо выбивания»: состояние, действия и выбранные данные.
@@ -27,6 +27,8 @@ export function useWheelGame() {
   // Своего таймера у неё нет намеренно — он бы разъехался с паузой авто-прокрутки.
   const [lastOut, setLastOut] = useState<Announcement | null>(null);
   const [spinDuration, setSpinDuration] = useState(5);
+  // Слой отрисовки колеса — только в рамках сессии, по умолчанию Canvas 2D.
+  const [renderer, setRenderer] = useState<RendererKind>('canvas2d');
   // Порядок выбывания живёт только в рамках сессии — после перезагрузки сбрасывается.
   const [eliminatedIds, setEliminatedIds] = useState<string[]>([]);
   // Выбывший остаётся НА КОЛЕСЕ до следующего спина: иначе сектор исчезает в тот же миг,
@@ -256,6 +258,7 @@ export function useWheelGame() {
     lastOut,
     pendingOutId,
     spinDuration,
+    renderer,
     eliminatedIds,
     wheelParticipants,
     autoSpin,
@@ -263,6 +266,7 @@ export function useWheelGame() {
     spinSignal,
     roundRevision,
     setSpinDuration,
+    setRenderer,
     addParticipants,
     replaceParticipants,
     rename,

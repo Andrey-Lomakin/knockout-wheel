@@ -15,6 +15,9 @@ export interface Participant {
  */
 export type Podium = [string | null, string | null, string | null];
 
+/** Слой отрисовки колеса. Выбор живёт только в рамках сессии. */
+export type RendererKind = 'canvas2d' | 'webgl2';
+
 /** Данные, которые потребляет canvas-колесо. */
 export interface WheelParticipant {
   id: string;

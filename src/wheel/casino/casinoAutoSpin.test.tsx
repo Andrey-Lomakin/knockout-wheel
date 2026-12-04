@@ -33,6 +33,7 @@ function Harness() {
       spinning={game.spinning}
       durationSec={game.spinDuration}
       spinDuration={game.spinDuration}
+      renderer={game.renderer}
       lastResult={game.lastResult}
       autoSpin={game.autoSpin}
       autoRunning={game.autoActive}
@@ -41,6 +42,7 @@ function Harness() {
       lastOut={game.lastOut}
       dimmedId={game.pendingOutId}
       onDurationChange={game.setSpinDuration}
+      onRendererChange={game.setRenderer}
       onAutoChange={game.toggleAuto}
       onSpinRequest={game.pressSpin}
       onSpinStart={game.handleSpinStart}

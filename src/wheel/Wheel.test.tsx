@@ -27,6 +27,7 @@ function renderWheel(overrides: Partial<React.ComponentProps<typeof Wheel>> = {}
     roundRevision: 0,
     lastOut: null,
     dimmedId: null,
+    renderer: 'canvas2d' as const,
     onSpinRequest: vi.fn(),
     onSpinStart: vi.fn(),
     onSpinEnd: vi.fn(),

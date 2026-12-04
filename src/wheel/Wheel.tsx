@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { WheelParticipant } from '../game/types';
+import { useEffect, useMemo, useRef } from 'react';
+import type { RendererKind, WheelParticipant } from '../game/types';
 import { useWheelAnimation } from '../hooks/useWheelAnimation';
 import { useMemes } from '../hooks/useMemes';
 import { buildSegments } from './wheelModel';
-import { drawWheel } from './wheelDraw';
+import { resolveRenderer } from './renderers/webglSupport';
+import WheelCanvas from './WheelCanvas';
 import SpinButton from './SpinButton';
 import OutBanner from './OutBanner';
 import CasinoOverlay from './casino/CasinoOverlay';
@@ -27,6 +28,8 @@ interface WheelProps {
   lastOut: Announcement | null;
   /** Задержавшийся на колесе выбывший: его сектор гасим. */
   dimmedId: string | null;
+  /** Выбранный слой отрисовки (с откатом на 2D внутри). */
+  renderer: RendererKind;
   onSpinRequest: () => void;
   onSpinStart: () => void;
   onSpinEnd: (winner: WheelParticipant) => void;
@@ -43,14 +46,11 @@ export default function Wheel({
   roundRevision,
   lastOut,
   dimmedId,
+  renderer,
   onSpinRequest,
   onSpinStart,
   onSpinEnd,
 }: WheelProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  // CSS-размер стороны канваса; обновляется по ResizeObserver, а не читается каждый кадр.
-  const [size, setSize] = useState(0);
-
   const { spinVideo, hasVideos, showRandom, hide } = useMemes();
   const {
     phase: casinoPhase,
@@ -103,21 +103,8 @@ export default function Wheel({
     }
   }, [spinSignal, runSpin]);
 
-  // Следим за реальным размером канваса — иначе после ресайза окна колесо оставалось бы
-  // нарисованным в старом разрешении до следующего спина.
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const update = () => setSize(canvas.clientWidth);
-    update();
-
-    const observer = new ResizeObserver(update);
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  }, []);
-
   const segments = useMemo(() => buildSegments(participants), [participants]);
+  const names = useMemo(() => participants.map((p) => p.name), [participants]);
 
   // Индекс погасшего сектора: выбывший держится на колесе до следующего спина.
   const dimmedIndex = dimmedId ? participants.findIndex((p) => p.id === dimmedId) : -1;
@@ -138,23 +125,6 @@ export default function Wheel({
     resetCasinoSpin();
   }, [roundRevision, resetCasinoSpin, cancelPendingRespin]);
 
-  // Отрисовка колеса при изменении поворота, состава или размера.
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    drawWheel(
-      canvas,
-      ctx,
-      size,
-      segments,
-      participants.map((p) => p.name),
-      rotation,
-      dimmedIndex,
-    );
-  }, [segments, participants, rotation, size, dimmedIndex]);
-
   // Если авто выключили (не победитель, не крутим) — убираем мем, чтобы вернуть «Крутить».
   useEffect(() => {
     if (!autoRunning && !spinning && !isChampion && spinVideo) hide();
@@ -163,10 +133,18 @@ export default function Wheel({
   // Кнопка некликабельна, пока показывается мем (спин или пауза авто).
   const isEmpty = participants.length === 0;
   const buttonDisabled = isEmpty || spinning || !!spinVideo;
+  const effectiveRenderer = resolveRenderer(renderer);
 
   return (
     <div className={`wheel-wrap ${isEmpty ? 'is-empty' : ''}`}>
-      <canvas ref={canvasRef} className="wheel-canvas" />
+      <WheelCanvas
+        key={effectiveRenderer}
+        renderer={effectiveRenderer}
+        segments={segments}
+        names={names}
+        rotation={rotation}
+        dimmedIndex={dimmedIndex}
+      />
       {isEmpty && <p className="wheel-empty">Добавьте участников</p>}
       <div className="wheel-pointer" />
       <OutBanner announcement={lastOut} />

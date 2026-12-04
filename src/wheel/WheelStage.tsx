@@ -1,4 +1,4 @@
-import type { WheelParticipant } from '../game/types';
+import type { RendererKind, WheelParticipant } from '../game/types';
 import type { Announcement } from '../game/model';
 import Wheel from './Wheel';
 import WheelControls from './WheelControls';
@@ -11,6 +11,7 @@ interface WheelStageProps {
   spinning: boolean;
   durationSec: number;
   spinDuration: number;
+  renderer: RendererKind;
   lastResult: string | null;
   autoSpin: boolean;
   autoRunning: boolean;
@@ -19,6 +20,7 @@ interface WheelStageProps {
   lastOut: Announcement | null;
   dimmedId: string | null;
   onDurationChange: (value: number) => void;
+  onRendererChange: (value: RendererKind) => void;
   onAutoChange: () => void;
   onSpinRequest: () => void;
   onSpinStart: () => void;
@@ -33,8 +35,10 @@ export default function WheelStage(props: WheelStageProps) {
       <WheelControls
         spinDuration={props.spinDuration}
         autoSpin={props.autoSpin}
+        renderer={props.renderer}
         disabled={props.spinning}
         onChange={props.onDurationChange}
+        onRendererChange={props.onRendererChange}
         onAutoChange={props.onAutoChange}
       />
       <Wheel
@@ -47,6 +51,7 @@ export default function WheelStage(props: WheelStageProps) {
         roundRevision={props.roundRevision}
         lastOut={props.lastOut}
         dimmedId={props.dimmedId}
+        renderer={props.renderer}
         onSpinRequest={props.onSpinRequest}
         onSpinStart={props.onSpinStart}
         onSpinEnd={props.onSpinEnd}
