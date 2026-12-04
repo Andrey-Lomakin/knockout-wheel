@@ -8,6 +8,7 @@ import {
   buildRadialBorders,
   buildSegmentsGeometry,
   buildWheelGeometry,
+  geometryKey,
   labelQuad,
   pointAt,
 } from './webgl2Geometry';
@@ -134,6 +135,24 @@ describe('buildWheelGeometry', () => {
     expect(geometry.colors[0]).toBeCloseTo(base.r);
     expect(geometry.colors[1]).toBeCloseTo(base.g);
     expect(geometry.colors[2]).toBeCloseTo(base.b);
+  });
+});
+
+describe('geometryKey', () => {
+  const segments: Segment[] = [
+    { start: 0, end: Math.PI, color: '#ef4444' },
+    { start: Math.PI, end: TWO_PI, color: '#22c55e' },
+  ];
+
+  it('стабилен для одинакового состава', () => {
+    expect(geometryKey(segments, 100, -1)).toBe(geometryKey([...segments], 100, -1));
+  });
+
+  it('различается при смене цвета, погасшего сектора и радиуса', () => {
+    const base = geometryKey(segments, 100, -1);
+    expect(geometryKey([{ ...segments[0], color: '#000' }, segments[1]], 100, -1)).not.toBe(base);
+    expect(geometryKey(segments, 100, 0)).not.toBe(base);
+    expect(geometryKey(segments, 101, -1)).not.toBe(base);
   });
 });
 

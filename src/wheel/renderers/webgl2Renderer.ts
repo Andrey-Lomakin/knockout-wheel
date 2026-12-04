@@ -1,14 +1,16 @@
-import { layoutLabels } from '../wheelText';
+import { layoutLabels, type LabelLayout } from '../wheelText';
 import {
   hexToRgba,
   WHEEL_DIMMED_LABEL_COLOR,
   WHEEL_LABEL_COLOR,
+  WHEEL_LABEL_PADDING,
   wheelLabelFont,
   wheelRadius,
   type WheelColor,
 } from '../wheelTheme';
 import type { WheelRenderer, WheelScene } from './types';
-import { buildWheelGeometry, labelQuad } from './webgl2Geometry';
+import { buildWheelGeometry, geometryKey, labelQuad } from './webgl2Geometry';
+import { TextureCache } from './textureCache';
 
 const SHAPE_VERTEX_SHADER = `#version 300 es
 in vec2 a_position;
@@ -64,6 +66,10 @@ void main() {
 const WHITE: WheelColor = hexToRgba(WHEEL_LABEL_COLOR);
 const DIMMED_LABEL: WheelColor = WHEEL_DIMMED_LABEL_COLOR;
 const MAX_LABEL_TEXTURES = 200;
+const MAX_ANISOTROPY = 4;
+const MAX_RESTORE_ATTEMPTS = 3;
+/** Столько разных подписей без текстуры считаем систематическим сбоем. */
+const MAX_TEXTURE_FAILURES = 8;
 
 interface RotationUniforms {
   cos: WebGLUniformLocation;
@@ -100,6 +106,16 @@ interface LabelTexture {
   height: number;
   /** Отступ текстуры в CSS px. */
   padding: number;
+}
+
+interface Anisotropy {
+  constant: number;
+  value: number;
+}
+
+interface RendererOptions {
+  /** Вызывается один раз, если восстановить потерянный контекст не удалось. */
+  onFatalError?: () => void;
 }
 
 function must<T>(value: T | null, message: string): T {
@@ -162,11 +178,22 @@ function createProgram(
   return program;
 }
 
+function detectAnisotropy(gl: WebGL2RenderingContext): Anisotropy | null {
+  const ext = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (!ext) return null;
+  const max = gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number;
+  return {
+    constant: ext.TEXTURE_MAX_ANISOTROPY_EXT,
+    value: Math.min(max, MAX_ANISOTROPY),
+  };
+}
+
 function createLabelTexture(
   gl: WebGL2RenderingContext,
   text: string,
   fontSize: number,
   dpr: number,
+  anisotropy: Anisotropy | null,
 ): LabelTexture | null {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
@@ -175,7 +202,7 @@ function createLabelTexture(
   const font = wheelLabelFont(fontSize * dpr);
   ctx.font = font;
   const metrics = ctx.measureText(text);
-  const paddingDevice = 4 * dpr;
+  const paddingDevice = WHEEL_LABEL_PADDING * dpr;
   const widthDevice = Math.max(1, Math.ceil(metrics.width + paddingDevice * 2));
   const heightDevice = Math.max(
     1,
@@ -197,10 +224,15 @@ function createLabelTexture(
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  // Mipmap-ы убирают мерцание и «мыло» при уменьшении и повороте.
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (anisotropy) {
+    gl.texParameterf(gl.TEXTURE_2D, anisotropy.constant, anisotropy.value);
+  }
 
   return {
     texture,
@@ -213,6 +245,7 @@ function createLabelTexture(
 /** WebGL2-рендерер колеса; при отсутствии контекста возвращает `null`. */
 export function createWebgl2Renderer(
   canvas: HTMLCanvasElement,
+  options: RendererOptions = {},
 ): WheelRenderer | null {
   const context = canvas.getContext('webgl2', {
     alpha: true,
@@ -223,12 +256,28 @@ export function createWebgl2Renderer(
   const gl = context;
 
   let resources: Resources | null = null;
+  let anisotropy: Anisotropy | null = null;
   let disposed = false;
   let contextLost = false;
+  let fatal = false;
+  let restoreAttempts = 0;
   let lastScene: WheelScene | null = null;
-  const textures = new Map<string, LabelTexture>();
-  let textureFontSize: number | null = null;
-  let textureDpr: number | null = null;
+
+  const textures = new TextureCache<LabelTexture>(MAX_LABEL_TEXTURES, (entry) =>
+    gl.deleteTexture(entry.texture),
+  );
+  const failedTextureKeys = new Set<string>();
+  let textureFailureReported = false;
+  let textureFailuresFatal = false;
+
+  let geometryCacheKey: string | null = null;
+  let geometryVertexCount = 0;
+
+  let layoutSize = -1;
+  let layoutDimmedIndex = -2;
+  let layoutSegments: WheelScene['segments'] | null = null;
+  let layoutNames: string[] | null = null;
+  let layoutCache: LabelLayout[] = [];
 
   function initResources(): Resources {
     const shapeProgram = createProgram(gl, SHAPE_VERTEX_SHADER, SHAPE_FRAGMENT_SHADER);
@@ -258,13 +307,6 @@ export function createWebgl2Renderer(
     };
   }
 
-  function deleteTextures(): void {
-    for (const entry of textures.values()) gl.deleteTexture(entry.texture);
-    textures.clear();
-    textureFontSize = null;
-    textureDpr = null;
-  }
-
   function destroyResources(): void {
     if (resources) {
       gl.deleteProgram(resources.shape.program);
@@ -273,7 +315,22 @@ export function createWebgl2Renderer(
       gl.deleteBuffer(resources.label.buffer);
       resources = null;
     }
-    deleteTextures();
+    textures.clear();
+    failedTextureKeys.clear();
+    textureFailuresFatal = false;
+    geometryCacheKey = null;
+    geometryVertexCount = 0;
+    layoutCache = [];
+    layoutSegments = null;
+    layoutNames = null;
+  }
+
+  function fail(message: string): void {
+    if (fatal || disposed) return;
+    fatal = true;
+    resources = null;
+    if (import.meta.env.DEV) console.warn(`WebGL2: ${message}`);
+    options.onFatalError?.();
   }
 
   function setRotationUniforms(
@@ -288,79 +345,98 @@ export function createWebgl2Renderer(
 
   function drawShapes(scene: WheelScene): void {
     if (!resources) return;
-    const geometry = buildWheelGeometry(
-      scene.segments,
-      wheelRadius(scene.size),
-      scene.dimmedIndex,
-    );
-    const vertexCount = geometry.positions.length / 2;
-    const data = new Float32Array(vertexCount * 6);
-    for (let i = 0; i < vertexCount; i++) {
-      data[i * 6] = geometry.positions[i * 2];
-      data[i * 6 + 1] = geometry.positions[i * 2 + 1];
-      data[i * 6 + 2] = geometry.colors[i * 4];
-      data[i * 6 + 3] = geometry.colors[i * 4 + 1];
-      data[i * 6 + 4] = geometry.colors[i * 4 + 2];
-      data[i * 6 + 5] = geometry.colors[i * 4 + 3];
-    }
-
+    const radius = wheelRadius(scene.size);
+    const key = geometryKey(scene.segments, radius, scene.dimmedIndex);
     const { shape } = resources;
+
     gl.useProgram(shape.program);
     gl.bindBuffer(gl.ARRAY_BUFFER, shape.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    if (key !== geometryCacheKey) {
+      const geometry = buildWheelGeometry(scene.segments, radius, scene.dimmedIndex);
+      const vertexCount = geometry.positions.length / 2;
+      const data = new Float32Array(vertexCount * 6);
+      for (let i = 0; i < vertexCount; i++) {
+        data[i * 6] = geometry.positions[i * 2];
+        data[i * 6 + 1] = geometry.positions[i * 2 + 1];
+        data[i * 6 + 2] = geometry.colors[i * 4];
+        data[i * 6 + 3] = geometry.colors[i * 4 + 1];
+        data[i * 6 + 4] = geometry.colors[i * 4 + 2];
+        data[i * 6 + 5] = geometry.colors[i * 4 + 3];
+      }
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      geometryCacheKey = key;
+      geometryVertexCount = vertexCount;
+    }
+
     gl.enableVertexAttribArray(shape.position);
     gl.vertexAttribPointer(shape.position, 2, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(shape.color);
     gl.vertexAttribPointer(shape.color, 4, gl.FLOAT, false, 24, 8);
     setRotationUniforms(shape, scene.rotation, scene.size);
-    gl.drawArrays(gl.TRIANGLES, 0, vertexCount);
+    gl.drawArrays(gl.TRIANGLES, 0, geometryVertexCount);
   }
 
   function getLabelTexture(text: string, fontSize: number, dpr: number): LabelTexture | null {
-    if (fontSize !== textureFontSize || dpr !== textureDpr) {
-      // При ресайзе/смене DPR старые текстуры бесполезны — не копим их.
-      deleteTextures();
-      textureFontSize = fontSize;
-      textureDpr = dpr;
-    }
+    const key = `${text}|${fontSize}|${dpr}|${WHEEL_LABEL_PADDING}`;
+    if (failedTextureKeys.has(key)) return null;
 
-    const key = `${text}|${fontSize}|${dpr}`;
     const cached = textures.get(key);
     if (cached) return cached;
-    const created = createLabelTexture(gl, text, fontSize, dpr);
-    if (!created) return null;
 
-    textures.set(key, created);
-    if (textures.size > MAX_LABEL_TEXTURES) {
-      const oldestKey = textures.keys().next().value;
-      if (oldestKey !== undefined) {
-        const oldest = textures.get(oldestKey);
-        if (oldest) gl.deleteTexture(oldest.texture);
-        textures.delete(oldestKey);
+    const created = createLabelTexture(gl, text, fontSize, dpr, anisotropy);
+    if (!created) {
+      failedTextureKeys.add(key);
+      if (failedTextureKeys.size >= MAX_TEXTURE_FAILURES) textureFailuresFatal = true;
+      if (!textureFailureReported) {
+        textureFailureReported = true;
+        if (import.meta.env.DEV) {
+          console.warn('WebGL2: не удалось создать текстуру подписи');
+        }
       }
+      return null;
     }
+    textures.set(key, created);
     return created;
+  }
+
+  function getLabels(scene: WheelScene): LabelLayout[] {
+    if (
+      scene.size === layoutSize &&
+      scene.dimmedIndex === layoutDimmedIndex &&
+      scene.segments === layoutSegments &&
+      scene.names === layoutNames
+    ) {
+      return layoutCache;
+    }
+    layoutSize = scene.size;
+    layoutDimmedIndex = scene.dimmedIndex;
+    layoutSegments = scene.segments;
+    layoutNames = scene.names;
+    layoutCache = layoutLabels(scene.size, scene.segments, scene.names, scene.dimmedIndex);
+    return layoutCache;
   }
 
   function drawLabels(scene: WheelScene, dpr: number): void {
     if (!resources) return;
-    const labels = layoutLabels(
-      scene.size,
-      scene.segments,
-      scene.names,
-      scene.dimmedIndex,
-    );
+    const labels = getLabels(scene);
     if (labels.length === 0) return;
 
-    const { label } = resources;
-    gl.useProgram(label.program);
-    setRotationUniforms(label, scene.rotation, scene.size);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.uniform1i(label.texture, 0);
-
+    const drawable: { item: LabelLayout; entry: LabelTexture }[] = [];
     for (const item of labels) {
       const entry = getLabelTexture(item.text, item.fontSize, dpr);
-      if (!entry) continue;
+      if (entry) drawable.push({ item, entry });
+    }
+    if (drawable.length === 0) return;
+    if (textureFailuresFatal) {
+      // Текстуры не создаются систематически — безопаснее уйти на Canvas 2D.
+      fail('не удалось создать текстуры подписей');
+      return;
+    }
+
+    // Все квады подписей — в один буфер и один upload за кадр.
+    const data = new Float32Array(drawable.length * 6 * 4);
+    let offset = 0;
+    for (const { item, entry } of drawable) {
       const quad = labelQuad(
         item.angle,
         item.radius,
@@ -368,32 +444,37 @@ export function createWebgl2Renderer(
         entry.height,
         entry.padding,
       );
-
-      const data = new Float32Array(6 * 4);
       for (let i = 0; i < 6; i++) {
-        data[i * 4] = quad.positions[i * 2];
-        data[i * 4 + 1] = quad.positions[i * 2 + 1];
-        data[i * 4 + 2] = quad.uvs[i * 2];
-        data[i * 4 + 3] = quad.uvs[i * 2 + 1];
+        data[offset++] = quad.positions[i * 2];
+        data[offset++] = quad.positions[i * 2 + 1];
+        data[offset++] = quad.uvs[i * 2];
+        data[offset++] = quad.uvs[i * 2 + 1];
       }
+    }
 
-      gl.bindBuffer(gl.ARRAY_BUFFER, label.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(label.position);
-      gl.vertexAttribPointer(label.position, 2, gl.FLOAT, false, 16, 0);
-      gl.enableVertexAttribArray(label.uv);
-      gl.vertexAttribPointer(label.uv, 2, gl.FLOAT, false, 16, 8);
-      gl.bindTexture(gl.TEXTURE_2D, entry.texture);
+    const { label } = resources;
+    gl.useProgram(label.program);
+    setRotationUniforms(label, scene.rotation, scene.size);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(label.texture, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, label.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(label.position);
+    gl.vertexAttribPointer(label.position, 2, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(label.uv);
+    gl.vertexAttribPointer(label.uv, 2, gl.FLOAT, false, 16, 8);
 
-      const color = item.dimmed ? DIMMED_LABEL : WHITE;
+    for (let i = 0; i < drawable.length; i++) {
+      gl.bindTexture(gl.TEXTURE_2D, drawable[i].entry.texture);
+      const color = drawable[i].item.dimmed ? DIMMED_LABEL : WHITE;
       gl.uniform4f(label.color, color.r, color.g, color.b, color.a);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.drawArrays(gl.TRIANGLES, i * 6, 6);
     }
   }
 
   function draw(scene: WheelScene): void {
     lastScene = scene;
-    if (disposed || contextLost || !resources) return;
+    if (disposed || contextLost || fatal || !resources) return;
     if (scene.size <= 0) return;
 
     const dpr = window.devicePixelRatio || 1;
@@ -418,22 +499,37 @@ export function createWebgl2Renderer(
     contextLost = true;
     // Ресурсы контекста уже недействительны — просто забываем ссылки.
     resources = null;
-    textures.clear();
-    textureFontSize = null;
-    textureDpr = null;
+    textures.clear(false);
+    failedTextureKeys.clear();
+    textureFailuresFatal = false;
+    textureFailureReported = false;
+    geometryCacheKey = null;
+    geometryVertexCount = 0;
+    layoutCache = [];
+    layoutSegments = null;
+    layoutNames = null;
   }
 
   function handleContextRestored(): void {
+    if (disposed || fatal) return;
     contextLost = false;
     try {
+      anisotropy = detectAnisotropy(gl);
       resources = initResources();
+      geometryCacheKey = null;
+      restoreAttempts = 0;
       if (lastScene) draw(lastScene);
     } catch {
       resources = null;
+      restoreAttempts += 1;
+      if (restoreAttempts >= MAX_RESTORE_ATTEMPTS) {
+        fail('не удалось восстановить контекст');
+      }
     }
   }
 
   try {
+    anisotropy = detectAnisotropy(gl);
     resources = initResources();
   } catch {
     return null;
@@ -449,7 +545,14 @@ export function createWebgl2Renderer(
       disposed = true;
       canvas.removeEventListener('webglcontextlost', handleContextLost);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored);
-      destroyResources();
+      if (contextLost) {
+        // У потерянного контекста удалять нечего.
+        resources = null;
+        textures.clear(false);
+      } else {
+        destroyResources();
+      }
+      failedTextureKeys.clear();
       lastScene = null;
     },
   };

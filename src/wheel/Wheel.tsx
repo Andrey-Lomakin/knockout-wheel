@@ -62,7 +62,7 @@ export default function Wheel({
     getState: getCasinoState,
   } = useCasinoSpin();
   const forceNormalSpinRef = useRef(false);
-  const { rotation, runSpin, cancelPendingRespin } = useWheelAnimation({
+  const { getRotation, subscribe, runSpin, cancelPendingRespin } = useWheelAnimation({
     participants,
     durationSec,
     spinning,
@@ -142,8 +142,9 @@ export default function Wheel({
         renderer={effectiveRenderer}
         segments={segments}
         names={names}
-        rotation={rotation}
         dimmedIndex={dimmedIndex}
+        getRotation={getRotation}
+        subscribe={subscribe}
       />
       {isEmpty && <p className="wheel-empty">Добавьте участников</p>}
       <div className="wheel-pointer" />

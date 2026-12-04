@@ -152,6 +152,22 @@ export function buildOuterRing(
   return geometry;
 }
 
+/**
+ * Ключ статической геометрии: меняется при смене состава, радиуса или
+ * погасшего сектора, но не при вращении.
+ */
+export function geometryKey(
+  segments: Segment[],
+  radius: number,
+  dimmedIndex: number,
+): string {
+  let key = `${radius}|${dimmedIndex}`;
+  for (const segment of segments) {
+    key += `|${segment.start},${segment.end},${segment.color}`;
+  }
+  return key;
+}
+
 /** Полная геометрия колеса одним списком треугольников. */
 export function buildWheelGeometry(
   segments: Segment[],

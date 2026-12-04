@@ -46,6 +46,9 @@ export const WHEEL_DIMMED_LABEL_COLOR: WheelColor = {
   a: 0.45,
 };
 
+/** Отступ вокруг текста в текстуре подписи (CSS px); запас для mipmap-ов. */
+export const WHEEL_LABEL_PADDING = 8;
+
 export const wheelLabelFont = (fontSize: number): string => `600 ${fontSize}px system-ui`;
 
 export const wheelLabelFill = (dimmed: boolean): string =>
