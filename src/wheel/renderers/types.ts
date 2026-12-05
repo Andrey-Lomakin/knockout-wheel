@@ -15,6 +15,12 @@ export interface WheelScene {
   casinoGlow?: boolean;
   /** Фаза пульсации (рад), меняется каждый кадр. */
   glowPhase?: number;
+  /** Выпускать ли искры из обода (WebGL; отключается при reduced motion). */
+  casinoParticles?: boolean;
+  /** Время кадра в мс — для шага симуляции частиц. */
+  timeMs?: number;
+  /** Отладка: не рисовать геометрию и подписи колеса. */
+  debugHideWheel?: boolean;
 }
 
 export interface WheelRenderer {

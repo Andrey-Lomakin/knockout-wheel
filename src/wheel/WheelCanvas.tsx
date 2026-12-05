@@ -21,6 +21,10 @@ interface WheelCanvasProps {
   getRotation: () => number;
   /** Подписка на кадры анимации: `(rotation) => unsubscribe`. */
   subscribe: (listener: (rotation: number) => void) => () => void;
+  /** Отладка: не рисовать геометрию и подписи колеса. */
+  debugHideWheel?: boolean;
+  /** Отладка: искры рождаются постоянно, вне casino-фазы. */
+  debugParticles?: boolean;
   /** WebGL не пережил потерю контекста — родитель должен перейти на Canvas 2D. */
   onFallback?: () => void;
 }
@@ -47,6 +51,8 @@ export default function WheelCanvas({
   spinning = false,
   casinoGlow = false,
   casinoGlowRunning = false,
+  debugHideWheel = false,
+  debugParticles = false,
   getRotation,
   subscribe,
   onFallback,
@@ -59,20 +65,29 @@ export default function WheelCanvas({
   const rendererRef = useRef<WheelRenderer | null>(null);
 
   const scene = useMemo(
-    () => ({ size, segments, names, dimmedIndex, casinoGlow }),
-    [size, segments, names, dimmedIndex, casinoGlow],
+    () => ({ size, segments, names, dimmedIndex, casinoGlow, debugHideWheel }),
+    [size, segments, names, dimmedIndex, casinoGlow, debugHideWheel],
   );
   const sceneRef = useLatest(scene);
 
   // Кадровая отрисовка без участия React: угол приходит из анимации или читается из ref.
   const drawScene = useCallback(
     (rotation: number = getRotation()) => {
-      const glowPhase = prefersReducedMotion()
+      const reducedMotion = prefersReducedMotion();
+      const now = performance.now();
+      const glowPhase = reducedMotion
         ? 0
-        : ((performance.now() % GLOW_PULSE_MS) / GLOW_PULSE_MS) * Math.PI * 2;
-      rendererRef.current?.draw({ ...sceneRef(), rotation, glowPhase });
+        : ((now % GLOW_PULSE_MS) / GLOW_PULSE_MS) * Math.PI * 2;
+      const scene = sceneRef();
+      rendererRef.current?.draw({
+        ...scene,
+        rotation,
+        glowPhase,
+        timeMs: now,
+        casinoParticles: debugParticles || (scene.casinoGlow && !reducedMotion),
+      });
     },
-    [sceneRef, getRotation],
+    [sceneRef, getRotation, debugParticles],
   );
 
   useEffect(() => {
@@ -137,7 +152,12 @@ export default function WheelCanvas({
   // Свечение пульсирует и после остановки колеса (фаза result живёт до следующего спина).
   // Во время вращения кадры уже даёт `subscribe`, поэтому свой цикл не запускаем.
   useEffect(() => {
-    if (!casinoGlowRunning || spinning || prefersReducedMotion()) return;
+    if (
+      (!casinoGlowRunning && !debugHideWheel && !debugParticles) ||
+      spinning ||
+      prefersReducedMotion()
+    )
+      return;
     let frame = 0;
     const tick = () => {
       drawScene();
@@ -145,7 +165,7 @@ export default function WheelCanvas({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [casinoGlowRunning, spinning, drawScene]);
+  }, [casinoGlowRunning, debugHideWheel, debugParticles, spinning, drawScene]);
 
   return <canvas key={canvasKey} ref={canvasRef} className="wheel-canvas" />;
 }

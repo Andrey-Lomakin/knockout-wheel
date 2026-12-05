@@ -1,4 +1,4 @@
-import { layoutLabels, type LabelLayout } from '../wheelText';
+import { layoutLabels, type LabelLayout } from "../wheelText";
 import {
   hexToRgba,
   WHEEL_AMBIENT,
@@ -13,11 +13,16 @@ import {
   wheelLabelFont,
   wheelRadius,
   type WheelColor,
-} from '../wheelTheme';
-import type { WheelRenderer, WheelScene } from './types';
-import { computeMvp } from './webgl2Camera';
-import { buildExtrudedWheel, geometryKey, labelQuad } from './webgl2Geometry';
-import { TextureCache } from './textureCache';
+} from "../wheelTheme";
+import type { WheelRenderer, WheelScene } from "./types";
+import { computeMvp } from "./webgl2Camera";
+import { buildExtrudedWheel, geometryKey, labelQuad } from "./webgl2Geometry";
+import {
+  createParticleState,
+  stepParticles,
+  type ParticleState,
+} from "./particles";
+import { TextureCache } from "./textureCache";
 
 const SHAPE_VERTEX_SHADER = `#version 300 es
 in vec3 a_position;
@@ -82,10 +87,38 @@ void main() {
   outColor = vec4(tex.rgb * u_color.rgb, tex.a * u_color.a);
 }`;
 
+const PARTICLE_VERTEX_SHADER = `#version 300 es
+in vec3 a_position;
+in vec2 a_uv;
+in float a_alpha;
+uniform mat4 u_mvp;
+out vec2 v_uv;
+out float v_alpha;
+void main() {
+  gl_Position = u_mvp * vec4(a_position, 1.0);
+  v_uv = a_uv;
+  v_alpha = a_alpha;
+}`;
+
+const PARTICLE_FRAGMENT_SHADER = `#version 300 es
+precision mediump float;
+in vec2 v_uv;
+in float v_alpha;
+uniform vec4 u_color;
+out vec4 outColor;
+void main() {
+  float d = distance(v_uv, vec2(0.5));
+  float shape = smoothstep(0.5, 0.05, d);
+  if (shape <= 0.001) discard;
+  outColor = vec4(u_color.rgb, shape * v_alpha * u_color.a);
+}`;
+
 const WHITE: WheelColor = hexToRgba(WHEEL_LABEL_COLOR);
 const DIMMED_LABEL: WheelColor = WHEEL_DIMMED_LABEL_COLOR;
 /** Тёплый оттенок casino-свечения колеса. */
-const CASINO_GLOW_COLOR = hexToRgba('#fde68a');
+const CASINO_GLOW_COLOR = hexToRgba("#fde68a");
+/** Цвет искр, вылетающих из обода. */
+const PARTICLE_COLOR = hexToRgba("#fbbf24");
 const MAX_LABEL_TEXTURES = 200;
 const MAX_ANISOTROPY = 4;
 const MAX_RESTORE_ATTEMPTS = 3;
@@ -122,9 +155,19 @@ interface LabelResources extends MvpUniform {
   color: WebGLUniformLocation;
 }
 
+interface ParticleResources extends MvpUniform {
+  program: WebGLProgram;
+  buffer: WebGLBuffer;
+  position: number;
+  uv: number;
+  alpha: number;
+  color: WebGLUniformLocation;
+}
+
 interface Resources {
   shape: ShapeResources;
   label: LabelResources;
+  particles: ParticleResources;
 }
 
 interface LabelTexture {
@@ -167,7 +210,10 @@ function uniformLocation(
   program: WebGLProgram,
   name: string,
 ): WebGLUniformLocation {
-  return must(gl.getUniformLocation(program, name), `Не найден uniform ${name}`);
+  return must(
+    gl.getUniformLocation(program, name),
+    `Не найден uniform ${name}`,
+  );
 }
 
 function compileShader(
@@ -175,13 +221,13 @@ function compileShader(
   type: number,
   source: string,
 ): WebGLShader {
-  const shader = must(gl.createShader(type), 'Не удалось создать шейдер');
+  const shader = must(gl.createShader(type), "Не удалось создать шейдер");
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
     const log = gl.getShaderInfoLog(shader);
     gl.deleteShader(shader);
-    throw new Error(log ?? 'Ошибка компиляции шейдера');
+    throw new Error(log ?? "Ошибка компиляции шейдера");
   }
   return shader;
 }
@@ -193,7 +239,7 @@ function createProgram(
 ): WebGLProgram {
   const vertex = compileShader(gl, gl.VERTEX_SHADER, vertexSource);
   const fragment = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
-  const program = must(gl.createProgram(), 'Не удалось создать программу');
+  const program = must(gl.createProgram(), "Не удалось создать программу");
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
   gl.linkProgram(program);
@@ -202,13 +248,13 @@ function createProgram(
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     const log = gl.getProgramInfoLog(program);
     gl.deleteProgram(program);
-    throw new Error(log ?? 'Ошибка линковки программы');
+    throw new Error(log ?? "Ошибка линковки программы");
   }
   return program;
 }
 
 function detectAnisotropy(gl: WebGL2RenderingContext): Anisotropy | null {
-  const ext = gl.getExtension('EXT_texture_filter_anisotropic');
+  const ext = gl.getExtension("EXT_texture_filter_anisotropic");
   if (!ext) return null;
   const max = gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number;
   return {
@@ -224,8 +270,8 @@ function createLabelTexture(
   dpr: number,
   anisotropy: Anisotropy | null,
 ): LabelTexture | null {
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
   const font = wheelLabelFont(fontSize * dpr);
@@ -242,17 +288,17 @@ function createLabelTexture(
   canvas.height = heightDevice;
   // Установка размеров сбрасывает состояние контекста — шрифт задаём заново.
   ctx.font = font;
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = "right";
+  ctx.textBaseline = "alphabetic";
   const textX = widthDevice - paddingDevice;
   const textY = heightDevice - paddingDevice;
   // Тонкая чёрная обводка отделяет имя от яркого сектора.
-  ctx.lineJoin = 'round';
+  ctx.lineJoin = "round";
   ctx.miterLimit = 2;
   ctx.lineWidth = Math.max(1, fontSize * dpr * 0.18);
-  ctx.strokeStyle = '#000000';
+  ctx.strokeStyle = "#000000";
   ctx.strokeText(text, textX, textY);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = "#ffffff";
   ctx.fillText(text, textX, textY);
 
   const texture = gl.createTexture();
@@ -263,7 +309,11 @@ function createLabelTexture(
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   // Mipmap-ы убирают мерцание и «мыло» при уменьшении и повороте.
   gl.generateMipmap(gl.TEXTURE_2D);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(
+    gl.TEXTURE_2D,
+    gl.TEXTURE_MIN_FILTER,
+    gl.LINEAR_MIPMAP_LINEAR,
+  );
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -284,7 +334,7 @@ export function createWebgl2Renderer(
   canvas: HTMLCanvasElement,
   options: RendererOptions = {},
 ): WheelRenderer | null {
-  const context = canvas.getContext('webgl2', {
+  const context = canvas.getContext("webgl2", {
     alpha: true,
     antialias: true,
     premultipliedAlpha: false,
@@ -310,39 +360,61 @@ export function createWebgl2Renderer(
   let geometryCacheKey: string | null = null;
   let geometryVertexCount = 0;
 
+  let particleState: ParticleState = createParticleState();
+  let lastParticleMs: number | null = null;
+  let particleSize = 0;
+
   let layoutSize = -1;
   let layoutDimmedIndex = -2;
-  let layoutSegments: WheelScene['segments'] | null = null;
+  let layoutSegments: WheelScene["segments"] | null = null;
   let layoutNames: string[] | null = null;
   let layoutCache: LabelLayout[] = [];
 
   function initResources(): Resources {
-    const shapeProgram = createProgram(gl, SHAPE_VERTEX_SHADER, SHAPE_FRAGMENT_SHADER);
-    const labelProgram = createProgram(gl, LABEL_VERTEX_SHADER, LABEL_FRAGMENT_SHADER);
+    const shapeProgram = createProgram(
+      gl,
+      SHAPE_VERTEX_SHADER,
+      SHAPE_FRAGMENT_SHADER,
+    );
+    const labelProgram = createProgram(
+      gl,
+      LABEL_VERTEX_SHADER,
+      LABEL_FRAGMENT_SHADER,
+    );
+    const particleProgram = createProgram(
+      gl,
+      PARTICLE_VERTEX_SHADER,
+      PARTICLE_FRAGMENT_SHADER,
+    );
 
     const shape: ShapeResources = {
       program: shapeProgram,
-      buffer: must(gl.createBuffer(), 'Не удалось создать буфер'),
-      position: attribLocation(gl, shapeProgram, 'a_position'),
-      normal: attribLocation(gl, shapeProgram, 'a_normal'),
-      color: attribLocation(gl, shapeProgram, 'a_color'),
-      mvp: uniformLocation(gl, shapeProgram, 'u_mvp'),
-      cos: uniformLocation(gl, shapeProgram, 'u_cos'),
-      sin: uniformLocation(gl, shapeProgram, 'u_sin'),
-      tiltCos: uniformLocation(gl, shapeProgram, 'u_tiltCos'),
-      tiltSin: uniformLocation(gl, shapeProgram, 'u_tiltSin'),
-      lightDir: uniformLocation(gl, shapeProgram, 'u_lightDir'),
-      ambient: uniformLocation(gl, shapeProgram, 'u_ambient'),
-      intensity: uniformLocation(gl, shapeProgram, 'u_intensity'),
-      casinoGlow: uniformLocation(gl, shapeProgram, 'u_casinoGlow'),
-      casinoColor: uniformLocation(gl, shapeProgram, 'u_casinoColor'),
+      buffer: must(gl.createBuffer(), "Не удалось создать буфер"),
+      position: attribLocation(gl, shapeProgram, "a_position"),
+      normal: attribLocation(gl, shapeProgram, "a_normal"),
+      color: attribLocation(gl, shapeProgram, "a_color"),
+      mvp: uniformLocation(gl, shapeProgram, "u_mvp"),
+      cos: uniformLocation(gl, shapeProgram, "u_cos"),
+      sin: uniformLocation(gl, shapeProgram, "u_sin"),
+      tiltCos: uniformLocation(gl, shapeProgram, "u_tiltCos"),
+      tiltSin: uniformLocation(gl, shapeProgram, "u_tiltSin"),
+      lightDir: uniformLocation(gl, shapeProgram, "u_lightDir"),
+      ambient: uniformLocation(gl, shapeProgram, "u_ambient"),
+      intensity: uniformLocation(gl, shapeProgram, "u_intensity"),
+      casinoGlow: uniformLocation(gl, shapeProgram, "u_casinoGlow"),
+      casinoColor: uniformLocation(gl, shapeProgram, "u_casinoColor"),
     };
 
     // Освещение и наклон постоянны — задаём один раз на программу.
     gl.useProgram(shapeProgram);
     gl.uniform1f(shape.tiltCos, Math.cos(WHEEL_TILT));
     gl.uniform1f(shape.tiltSin, Math.sin(WHEEL_TILT));
-    gl.uniform3f(shape.lightDir, WHEEL_LIGHT_DIR[0], WHEEL_LIGHT_DIR[1], WHEEL_LIGHT_DIR[2]);
+    gl.uniform3f(
+      shape.lightDir,
+      WHEEL_LIGHT_DIR[0],
+      WHEEL_LIGHT_DIR[1],
+      WHEEL_LIGHT_DIR[2],
+    );
     gl.uniform1f(shape.ambient, WHEEL_AMBIENT);
     gl.uniform1f(shape.intensity, WHEEL_LIGHT_INTENSITY);
     gl.uniform3f(
@@ -356,12 +428,21 @@ export function createWebgl2Renderer(
       shape,
       label: {
         program: labelProgram,
-        buffer: must(gl.createBuffer(), 'Не удалось создать буфер'),
-        position: attribLocation(gl, labelProgram, 'a_position'),
-        uv: attribLocation(gl, labelProgram, 'a_uv'),
-        mvp: uniformLocation(gl, labelProgram, 'u_mvp'),
-        texture: uniformLocation(gl, labelProgram, 'u_texture'),
-        color: uniformLocation(gl, labelProgram, 'u_color'),
+        buffer: must(gl.createBuffer(), "Не удалось создать буфер"),
+        position: attribLocation(gl, labelProgram, "a_position"),
+        uv: attribLocation(gl, labelProgram, "a_uv"),
+        mvp: uniformLocation(gl, labelProgram, "u_mvp"),
+        texture: uniformLocation(gl, labelProgram, "u_texture"),
+        color: uniformLocation(gl, labelProgram, "u_color"),
+      },
+      particles: {
+        program: particleProgram,
+        buffer: must(gl.createBuffer(), "Не удалось создать буфер"),
+        position: attribLocation(gl, particleProgram, "a_position"),
+        uv: attribLocation(gl, particleProgram, "a_uv"),
+        alpha: attribLocation(gl, particleProgram, "a_alpha"),
+        mvp: uniformLocation(gl, particleProgram, "u_mvp"),
+        color: uniformLocation(gl, particleProgram, "u_color"),
       },
     };
   }
@@ -370,8 +451,10 @@ export function createWebgl2Renderer(
     if (resources) {
       gl.deleteProgram(resources.shape.program);
       gl.deleteProgram(resources.label.program);
+      gl.deleteProgram(resources.particles.program);
       gl.deleteBuffer(resources.shape.buffer);
       gl.deleteBuffer(resources.label.buffer);
+      gl.deleteBuffer(resources.particles.buffer);
       resources = null;
     }
     textures.clear();
@@ -379,6 +462,9 @@ export function createWebgl2Renderer(
     textureFailuresFatal = false;
     geometryCacheKey = null;
     geometryVertexCount = 0;
+    particleState = createParticleState();
+    lastParticleMs = null;
+    particleSize = 0;
     layoutCache = [];
     layoutSegments = null;
     layoutNames = null;
@@ -393,7 +479,11 @@ export function createWebgl2Renderer(
   }
 
   function setMvp(uniforms: MvpUniform, scene: WheelScene): void {
-    gl.uniformMatrix4fv(uniforms.mvp, false, computeMvp(scene.size, scene.rotation));
+    gl.uniformMatrix4fv(
+      uniforms.mvp,
+      false,
+      computeMvp(scene.size, scene.rotation),
+    );
   }
 
   function drawShapes(scene: WheelScene): void {
@@ -451,7 +541,11 @@ export function createWebgl2Renderer(
     gl.drawArrays(gl.TRIANGLES, 0, geometryVertexCount);
   }
 
-  function getLabelTexture(text: string, fontSize: number, dpr: number): LabelTexture | null {
+  function getLabelTexture(
+    text: string,
+    fontSize: number,
+    dpr: number,
+  ): LabelTexture | null {
     const key = `${text}|${fontSize}|${dpr}|${WHEEL_LABEL_PADDING}`;
     if (failedTextureKeys.has(key)) return null;
 
@@ -461,11 +555,12 @@ export function createWebgl2Renderer(
     const created = createLabelTexture(gl, text, fontSize, dpr, anisotropy);
     if (!created) {
       failedTextureKeys.add(key);
-      if (failedTextureKeys.size >= MAX_TEXTURE_FAILURES) textureFailuresFatal = true;
+      if (failedTextureKeys.size >= MAX_TEXTURE_FAILURES)
+        textureFailuresFatal = true;
       if (!textureFailureReported) {
         textureFailureReported = true;
         if (import.meta.env.DEV) {
-          console.warn('WebGL2: не удалось создать текстуру подписи');
+          console.warn("WebGL2: не удалось создать текстуру подписи");
         }
       }
       return null;
@@ -487,7 +582,12 @@ export function createWebgl2Renderer(
     layoutDimmedIndex = scene.dimmedIndex;
     layoutSegments = scene.segments;
     layoutNames = scene.names;
-    layoutCache = layoutLabels(scene.size, scene.segments, scene.names, scene.dimmedIndex);
+    layoutCache = layoutLabels(
+      scene.size,
+      scene.segments,
+      scene.names,
+      scene.dimmedIndex,
+    );
     return layoutCache;
   }
 
@@ -504,7 +604,7 @@ export function createWebgl2Renderer(
     if (drawable.length === 0) return;
     if (textureFailuresFatal) {
       // Текстуры не создаются систематически — безопаснее уйти на Canvas 2D.
-      fail('не удалось создать текстуры подписей');
+      fail("не удалось создать текстуры подписей");
       return;
     }
 
@@ -557,6 +657,92 @@ export function createWebgl2Renderer(
     gl.depthMask(true);
   }
 
+  function updateParticles(scene: WheelScene): void {
+    if (!scene.casinoParticles) {
+      if (particleState.particles.length > 0)
+        particleState = createParticleState();
+      lastParticleMs = null;
+      return;
+    }
+
+    if (scene.size !== particleSize) {
+      particleState = createParticleState();
+      particleSize = scene.size;
+      lastParticleMs = null;
+    }
+
+    const now = scene.timeMs ?? performance.now();
+    const previous = lastParticleMs;
+    lastParticleMs = now;
+    if (previous === null) return;
+
+    // Ограничиваем шаг: после сворачивания вкладки не должно быть взрыва частиц.
+    const dt = Math.min(Math.max((now - previous) / 1000, 0), 0.05);
+    if (dt <= 0) return;
+
+    const radius = wheelRadius(scene.size);
+    const z = 0;
+    stepParticles(particleState, dt, radius, z, true);
+  }
+
+  /** Искры — мягкие квады с аддитивным свечением поверх колеса. */
+  function drawParticles(scene: WheelScene): void {
+    if (!resources || particleState.particles.length === 0) return;
+    const list = particleState.particles;
+    const res = resources.particles;
+    const stride = 24;
+    // position(3) + uv(2) + alpha(1) = 6 float на вершину, 6 вершин на искру.
+    const data = new Float32Array(list.length * 6 * 6);
+    let offset = 0;
+    // TL, TR, BL и BL, TR, BR.
+    const corners: readonly [number, number, number, number][] = [
+      [-1, -1, 0, 0],
+      [1, -1, 1, 0],
+      [-1, 1, 0, 1],
+      [-1, 1, 0, 1],
+      [1, -1, 1, 0],
+      [1, 1, 1, 1],
+    ];
+
+    for (const particle of list) {
+      const fade = 1 - particle.age / particle.life;
+      const alpha = fade * fade;
+      for (const [ox, oy, u, v] of corners) {
+        data[offset++] = particle.x + ox * particle.size;
+        data[offset++] = particle.y + oy * particle.size;
+        data[offset++] = particle.z;
+        data[offset++] = u;
+        data[offset++] = v;
+        data[offset++] = alpha;
+      }
+    }
+
+    gl.useProgram(res.program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, res.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(res.position);
+    gl.vertexAttribPointer(res.position, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(res.uv);
+    gl.vertexAttribPointer(res.uv, 2, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(res.alpha);
+    gl.vertexAttribPointer(res.alpha, 1, gl.FLOAT, false, stride, 20);
+    // Искры не вращаются вместе с колесом — только наклон камеры.
+    gl.uniformMatrix4fv(res.mvp, false, computeMvp(scene.size, 0));
+    gl.uniform4f(
+      res.color,
+      PARTICLE_COLOR.r,
+      PARTICLE_COLOR.g,
+      PARTICLE_COLOR.b,
+      PARTICLE_COLOR.a,
+    );
+
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.depthMask(false);
+    gl.drawArrays(gl.TRIANGLES, 0, list.length * 6);
+    gl.depthMask(true);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
   function draw(scene: WheelScene): void {
     lastScene = scene;
     if (disposed || contextLost || fatal || !resources) return;
@@ -579,8 +765,12 @@ export function createWebgl2Renderer(
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
-    drawShapes(scene);
-    drawLabels(scene, dpr);
+    updateParticles(scene);
+    if (!scene.debugHideWheel) {
+      drawShapes(scene);
+      drawLabels(scene, dpr);
+    }
+    drawParticles(scene);
   }
 
   function handleContextLost(event: Event): void {
@@ -594,6 +784,9 @@ export function createWebgl2Renderer(
     textureFailureReported = false;
     geometryCacheKey = null;
     geometryVertexCount = 0;
+    particleState = createParticleState();
+    lastParticleMs = null;
+    particleSize = 0;
     layoutCache = [];
     layoutSegments = null;
     layoutNames = null;
@@ -612,7 +805,7 @@ export function createWebgl2Renderer(
       resources = null;
       restoreAttempts += 1;
       if (restoreAttempts >= MAX_RESTORE_ATTEMPTS) {
-        fail('не удалось восстановить контекст');
+        fail("не удалось восстановить контекст");
       }
     }
   }
@@ -624,16 +817,16 @@ export function createWebgl2Renderer(
     return null;
   }
 
-  canvas.addEventListener('webglcontextlost', handleContextLost);
-  canvas.addEventListener('webglcontextrestored', handleContextRestored);
+  canvas.addEventListener("webglcontextlost", handleContextLost);
+  canvas.addEventListener("webglcontextrestored", handleContextRestored);
 
   return {
     draw,
     dispose() {
       if (disposed) return;
       disposed = true;
-      canvas.removeEventListener('webglcontextlost', handleContextLost);
-      canvas.removeEventListener('webglcontextrestored', handleContextRestored);
+      canvas.removeEventListener("webglcontextlost", handleContextLost);
+      canvas.removeEventListener("webglcontextrestored", handleContextRestored);
       if (contextLost) {
         // У потерянного контекста удалять нечего.
         resources = null;

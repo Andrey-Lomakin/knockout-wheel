@@ -1,21 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import WheelControls from './WheelControls';
-
-const support = vi.hoisted(() => ({ webgl2: true }));
-
-vi.mock('./renderers/webglSupport', () => ({
-  supportsWebGL2: () => support.webgl2,
-}));
 
 function renderControls(overrides: Partial<React.ComponentProps<typeof WheelControls>> = {}) {
   const props = {
     spinDuration: 5,
     autoSpin: false,
-    renderer: 'canvas2d' as const,
     disabled: false,
     onChange: vi.fn(),
-    onRendererChange: vi.fn(),
     onAutoChange: vi.fn(),
     ...overrides,
   };
@@ -23,31 +15,23 @@ function renderControls(overrides: Partial<React.ComponentProps<typeof WheelCont
   return props;
 }
 
-beforeEach(() => {
-  support.webgl2 = true;
-});
-
-describe('WheelControls — рендерер', () => {
-  it('переключает рендерер на WebGL2', () => {
+describe('WheelControls', () => {
+  it('меняет длительность вращения', () => {
     const props = renderControls();
-    fireEvent.change(screen.getByDisplayValue('Canvas 2D'), {
-      target: { value: 'webgl2' },
-    });
+    fireEvent.change(screen.getByDisplayValue('5 сек'), { target: { value: '10' } });
 
-    expect(props.onRendererChange).toHaveBeenCalledWith('webgl2');
+    expect(props.onChange).toHaveBeenCalledWith(10);
   });
 
-  it('блокирует выбор во время спина', () => {
+  it('переключает автоматическую прокрутку', () => {
+    const props = renderControls();
+    fireEvent.click(screen.getByLabelText('Автоматическая прокрутка'));
+
+    expect(props.onAutoChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('блокирует длительность во время спина', () => {
     renderControls({ disabled: true });
-    expect((screen.getByDisplayValue('Canvas 2D') as HTMLSelectElement).disabled).toBe(true);
-  });
-
-  it('делает WebGL2 недоступным, если контекст не создаётся', () => {
-    support.webgl2 = false;
-    renderControls();
-
-    const option = screen.getByRole('option', { name: 'WebGL2' }) as HTMLOptionElement;
-    expect(option.disabled).toBe(true);
-    expect((screen.getByDisplayValue('Canvas 2D') as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByDisplayValue('5 сек') as HTMLSelectElement).disabled).toBe(true);
   });
 });

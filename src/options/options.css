@@ -1,0 +1,57 @@
+.options .card-toggle-heading {
+  margin-bottom: 0;
+}
+
+.options.is-open .card-toggle-heading {
+  margin-bottom: 12px;
+}
+
+.options-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.options-body[hidden] {
+  display: none;
+}
+
+.option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.option-label {
+  color: #cbd5e1;
+  font-size: 14px;
+}
+
+.option-select {
+  background: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.option-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.option-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #cbd5e1;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.option-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: #3b82f6;
+}

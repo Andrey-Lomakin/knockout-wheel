@@ -12,6 +12,10 @@ interface WheelStageProps {
   durationSec: number;
   spinDuration: number;
   renderer: RendererKind;
+  /** Отладка: не рисовать геометрию и подписи колеса. */
+  debugHideWheel: boolean;
+  /** Отладка: искры рождаются постоянно, вне casino-фазы. */
+  debugParticles: boolean;
   lastResult: string | null;
   autoSpin: boolean;
   autoRunning: boolean;
@@ -20,7 +24,6 @@ interface WheelStageProps {
   lastOut: Announcement | null;
   dimmedId: string | null;
   onDurationChange: (value: number) => void;
-  onRendererChange: (value: RendererKind) => void;
   onAutoChange: () => void;
   onSpinRequest: () => void;
   onSpinStart: () => void;
@@ -35,10 +38,8 @@ export default function WheelStage(props: WheelStageProps) {
       <WheelControls
         spinDuration={props.spinDuration}
         autoSpin={props.autoSpin}
-        renderer={props.renderer}
         disabled={props.spinning}
         onChange={props.onDurationChange}
-        onRendererChange={props.onRendererChange}
         onAutoChange={props.onAutoChange}
       />
       <Wheel
@@ -52,6 +53,8 @@ export default function WheelStage(props: WheelStageProps) {
         lastOut={props.lastOut}
         dimmedId={props.dimmedId}
         renderer={props.renderer}
+        debugHideWheel={props.debugHideWheel}
+        debugParticles={props.debugParticles}
         onSpinRequest={props.onSpinRequest}
         onSpinStart={props.onSpinStart}
         onSpinEnd={props.onSpinEnd}

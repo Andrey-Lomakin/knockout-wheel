@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWheelGame } from './game/useWheelGame';
 import AddParticipants from './participants/AddParticipants';
 import ParticipantList from './participants/ParticipantList';
 import WheelStage from './wheel/WheelStage';
 import MusicPlayer from './music/MusicPlayer';
+import Options from './options/Options';
 import { buildShareUrl, clearShareParams, parseShareNames } from './lib/share';
 import SeasonalDecorations from './seasonal/SeasonalDecorations';
 import { getSeasonalTheme } from './seasonal/seasonalModel';
@@ -13,6 +14,8 @@ export default function App() {
   const game = useWheelGame();
   const seasonalTheme = getSeasonalTheme();
   const { replaceParticipants, spinning } = game;
+  const [debugHideWheel, setDebugHideWheel] = useState(false);
+  const [debugParticles, setDebugParticles] = useState(false);
 
   // Какой `search` уже применяли — чтобы та же ссылка не заменяла список повторно.
   const appliedSearchRef = useRef<string | null>(null);
@@ -77,6 +80,15 @@ export default function App() {
             onClear={game.clear}
             onShare={handleShare}
           />
+          <Options
+            renderer={game.renderer}
+            disabled={game.spinning}
+            debugHideWheel={debugHideWheel}
+            debugParticles={debugParticles}
+            onRendererChange={game.setRenderer}
+            onDebugHideWheelChange={setDebugHideWheel}
+            onDebugParticlesChange={setDebugParticles}
+          />
         </aside>
 
         <main className="stage">
@@ -87,6 +99,8 @@ export default function App() {
             durationSec={game.spinDuration}
             spinDuration={game.spinDuration}
             renderer={game.renderer}
+            debugHideWheel={debugHideWheel}
+            debugParticles={debugParticles}
             lastResult={game.lastResult}
             autoSpin={game.autoSpin}
             autoRunning={game.autoActive}
@@ -95,7 +109,6 @@ export default function App() {
             lastOut={game.lastOut}
             dimmedId={game.pendingOutId}
             onDurationChange={game.setSpinDuration}
-            onRendererChange={game.setRenderer}
             onAutoChange={game.toggleAuto}
             onSpinRequest={game.pressSpin}
             onSpinStart={game.handleSpinStart}

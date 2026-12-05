@@ -30,6 +30,10 @@ interface WheelProps {
   dimmedId: string | null;
   /** Выбранный слой отрисовки (с откатом на 2D внутри). */
   renderer: RendererKind;
+  /** Отладка: не рисовать геометрию и подписи колеса. */
+  debugHideWheel?: boolean;
+  /** Отладка: искры рождаются постоянно, вне casino-фазы. */
+  debugParticles?: boolean;
   onSpinRequest: () => void;
   onSpinStart: () => void;
   onSpinEnd: (winner: WheelParticipant) => void;
@@ -47,6 +51,8 @@ export default function Wheel({
   lastOut,
   dimmedId,
   renderer,
+  debugHideWheel = false,
+  debugParticles = false,
   onSpinRequest,
   onSpinStart,
   onSpinEnd,
@@ -158,6 +164,8 @@ export default function Wheel({
         spinning={spinning}
         casinoGlow={casinoPhase !== 'idle'}
         casinoGlowRunning={casinoPhase === 'result'}
+        debugHideWheel={debugHideWheel}
+        debugParticles={debugParticles}
         getRotation={getRotation}
         subscribe={subscribe}
         onFallback={handleRendererFallback}
