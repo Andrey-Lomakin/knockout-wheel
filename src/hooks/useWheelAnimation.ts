@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { WheelParticipant } from '../game/types';
 import useLatest from './useLatest';
 import { buildSegments, computeTargetRotation, pickWeightedIndex, spinEase } from '../wheel/wheelModel';
@@ -18,17 +18,34 @@ interface UseWheelAnimationParams {
   onMemeEnd?: () => void;
 }
 
+type RotationListener = (rotation: number) => void;
+
 /**
  * Управляет анимацией спина колеса на requestAnimationFrame.
- * Возвращает текущий угол поворота и метод запуска. Параметры читаются через `useLatest`,
- * чтобы колбэки не замыкали устаревшие значения.
+ * Угол живёт в ref и рассылается подписчикам, поэтому кадры не вызывают React-рендер.
+ * Параметры читаются через `useLatest`, чтобы колбэки не замыкали устаревшие значения.
  */
 export function useWheelAnimation(params: UseWheelAnimationParams) {
   const paramsRef = useLatest(params);
-  const [rotation, setRotation] = useState(0);
   const rotationRef = useRef(0);
   const animRef = useRef(0);
   const respinTimerRef = useRef<number>(0);
+  const listenersRef = useRef(new Set<RotationListener>());
+
+  const getRotation = useCallback(() => rotationRef.current, []);
+
+  /** Подписка на кадры анимации; возвращает функцию отписки. */
+  const subscribe = useCallback((listener: RotationListener) => {
+    listenersRef.current.add(listener);
+    return () => {
+      listenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const emit = useCallback((value: number) => {
+    rotationRef.current = value;
+    for (const listener of listenersRef.current) listener(value);
+  }, []);
 
   const runSpin = useCallback((options: { durationSec?: number; ignoreSpinning?: boolean } = {}) => {
     const { participants, spinning, onSpinStart, onSpinEnd, onMemeStart, onMemeEnd } = paramsRef();
@@ -55,14 +72,12 @@ export function useWheelAnimation(params: UseWheelAnimationParams) {
       const t = Math.min((now - startTime) / duration, 1);
       const eased = spinEase(t);
       const value = from + (target - from) * eased;
-      rotationRef.current = value;
-      setRotation(value);
+      emit(value);
 
       if (t < 1) {
         animRef.current = requestAnimationFrame(animate);
       } else {
-        rotationRef.current = target;
-        setRotation(target);
+        emit(target);
         onMemeEnd?.();
         const winner = list[index];
         const action = winner ? onSpinEnd(winner) : undefined;
@@ -74,7 +89,7 @@ export function useWheelAnimation(params: UseWheelAnimationParams) {
       }
     };
     animRef.current = requestAnimationFrame(animate);
-  }, [paramsRef]);
+  }, [paramsRef, emit]);
 
   // Отменяем анимацию и отложенный респин при размонтировании.
   useEffect(() => () => {
@@ -86,5 +101,5 @@ export function useWheelAnimation(params: UseWheelAnimationParams) {
     window.clearTimeout(respinTimerRef.current);
   }, []);
 
-  return { rotation, runSpin, cancelPendingRespin };
+  return { getRotation, subscribe, runSpin, cancelPendingRespin };
 }

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import './participants.css';
 
 interface AddParticipantsProps {
   onAdd: (names: string[]) => void;

@@ -1,8 +1,9 @@
-import type { WheelParticipant } from '../game/types';
+import type { RendererKind, WheelParticipant } from '../game/types';
 import type { Announcement } from '../game/model';
 import Wheel from './Wheel';
 import WheelControls from './WheelControls';
 import ResultPanel from './ResultPanel';
+import './wheel.css';
 
 interface WheelStageProps {
   participants: WheelParticipant[];
@@ -10,6 +11,11 @@ interface WheelStageProps {
   spinning: boolean;
   durationSec: number;
   spinDuration: number;
+  renderer: RendererKind;
+  /** Отладка: не рисовать геометрию и подписи колеса. */
+  debugHideWheel: boolean;
+  /** Отладка: искры рождаются постоянно, вне casino-фазы. */
+  debugParticles: boolean;
   lastResult: string | null;
   autoSpin: boolean;
   autoRunning: boolean;
@@ -46,6 +52,9 @@ export default function WheelStage(props: WheelStageProps) {
         roundRevision={props.roundRevision}
         lastOut={props.lastOut}
         dimmedId={props.dimmedId}
+        renderer={props.renderer}
+        debugHideWheel={props.debugHideWheel}
+        debugParticles={props.debugParticles}
         onSpinRequest={props.onSpinRequest}
         onSpinStart={props.onSpinStart}
         onSpinEnd={props.onSpinEnd}

@@ -12,6 +12,12 @@ vi.mock('../lib/memes', () => ({
   pickRandomVideo: (list: string[]) => list[0],
 }));
 
+// jsdom не даёт WebGL2, поэтому поддержку подменяем, чтобы проверить класс сцены.
+vi.mock('./renderers/webglSupport', () => ({
+  supportsWebGL2: () => true,
+  resolveRenderer: (requested: 'canvas2d' | 'webgl2') => requested,
+}));
+
 function wheelParticipants(...names: string[]): WheelParticipant[] {
   return names.map((name, i) => ({ id: `p${i}`, name, weight: 1 }));
 }
@@ -27,6 +33,7 @@ function renderWheel(overrides: Partial<React.ComponentProps<typeof Wheel>> = {}
     roundRevision: 0,
     lastOut: null,
     dimmedId: null,
+    renderer: 'canvas2d' as const,
     onSpinRequest: vi.fn(),
     onSpinStart: vi.fn(),
     onSpinEnd: vi.fn(),
@@ -149,6 +156,9 @@ describe('Wheel — реакция на сигнал спина', () => {
     await act(async () => {
       rerender(<Wheel {...props} spinSignal={1} />);
     });
+    // В приложении spinning держится true до конца серии; так огни не запускают
+    // собственный rAF во время паузы джекпота.
+    rerender(<Wheel {...props} spinSignal={1} spinning={true} />);
     now = 3000;
     await act(async () => frames[0](now));
 
@@ -189,11 +199,12 @@ describe('Wheel — реакция на сигнал спина', () => {
     await flush();
 
     rerender(<Wheel {...props} spinSignal={1} />);
+    rerender(<Wheel {...props} spinSignal={1} spinning={true} />);
     now = 3000;
     await act(async () => frames[0](now));
     expect(screen.getByText('JACKPOT')).toBeTruthy();
 
-    rerender(<Wheel {...props} spinSignal={1} roundRevision={1} />);
+    rerender(<Wheel {...props} spinSignal={1} spinning={true} roundRevision={1} />);
     await act(async () => vi.advanceTimersByTime(1000));
 
     expect(props.onSpinStart).toHaveBeenCalledTimes(1);
@@ -270,6 +281,22 @@ describe('Wheel — реакция на сигнал спина', () => {
     });
 
     expect(props.onSpinStart).not.toHaveBeenCalled();
+  });
+});
+
+describe('Wheel — рендерер', () => {
+  it('помечает сцену классом is-webgl при выборе WebGL2', async () => {
+    const { container } = renderWheel({ renderer: 'webgl2' });
+    await flush();
+
+    expect(container.querySelector('.wheel-wrap.is-webgl')).not.toBeNull();
+  });
+
+  it('не добавляет is-webgl для Canvas 2D', async () => {
+    const { container } = renderWheel({ renderer: 'canvas2d' });
+    await flush();
+
+    expect(container.querySelector('.wheel-wrap.is-webgl')).toBeNull();
   });
 });
 

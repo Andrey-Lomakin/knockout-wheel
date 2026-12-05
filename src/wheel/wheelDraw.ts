@@ -1,9 +1,15 @@
 import { TWO_PI, type Segment } from './wheelModel';
-
-/** Обрезает длинный текст с многоточием. */
-export function truncate(text: string, max: number): string {
-  return text.length > max ? text.slice(0, max - 1) + '…' : text;
-}
+import { layoutLabels } from './wheelText';
+import {
+  WHEEL_BASE_COLOR,
+  WHEEL_BORDER_COLOR,
+  WHEEL_BORDER_WIDTH,
+  WHEEL_DIMMED_COLOR,
+  WHEEL_LABEL_COLOR,
+  wheelLabelFill,
+  wheelLabelFont,
+  wheelRadius,
+} from './wheelTheme';
 
 /**
  * Чистая отрисовка колеса на canvas при заданном повороте.
@@ -33,7 +39,7 @@ export function drawWheel(
 
   const cx = size / 2;
   const cy = size / 2;
-  const radius = size / 2 - 2;
+  const radius = wheelRadius(size);
   ctx.clearRect(0, 0, size, size);
 
   if (segments.length === 0) return;
@@ -44,7 +50,7 @@ export function drawWheel(
 
   ctx.beginPath();
   ctx.arc(0, 0, radius, 0, TWO_PI);
-  ctx.fillStyle = '#1e293b';
+  ctx.fillStyle = WHEEL_BASE_COLOR;
   ctx.fill();
 
   for (let i = 0; i < segments.length; i++) {
@@ -53,31 +59,25 @@ export function drawWheel(
     ctx.moveTo(0, 0);
     ctx.arc(0, 0, radius, seg.start, seg.end);
     ctx.closePath();
-    ctx.fillStyle = i === dimmedIndex ? '#334155' : seg.color;
+    ctx.fillStyle = i === dimmedIndex ? WHEEL_DIMMED_COLOR : seg.color;
     ctx.fill();
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = WHEEL_BORDER_COLOR;
+    ctx.lineWidth = WHEEL_BORDER_WIDTH;
     ctx.stroke();
   }
 
-  ctx.fillStyle = '#ffffff';
-  // Шрифт имён масштабируется от размера колеса (мин. 14px на маленьких экранах),
-  // чтобы надписи росли вместе с колесом и не вылезали за пределы сектора.
-  const fontSize = Math.max(14, Math.round(size * 0.035));
-  ctx.font = `600 ${fontSize}px system-ui`;
-  ctx.textAlign = 'right';
-  // Подпись пропускается, если сектор для неё слишком узкий (высокий вес = узкая доля):
-  // сравниваем длину дуги на радиусе текста с высотой строки, иначе имена налезают друг на друга.
-  const textRadius = radius - 12;
-  for (let i = 0; i < segments.length; i++) {
-    const span = segments[i].end - segments[i].start;
-    if (span * textRadius < fontSize * 1.1) continue;
-    const mid = (segments[i].start + segments[i].end) / 2;
+  const labels = layoutLabels(size, segments, names, dimmedIndex);
+  ctx.fillStyle = WHEEL_LABEL_COLOR;
+  if (labels.length > 0) {
+    ctx.font = wheelLabelFont(labels[0].fontSize);
+    ctx.textAlign = 'right';
+  }
+  for (const label of labels) {
     ctx.save();
-    ctx.rotate(mid);
-    ctx.translate(textRadius, 4);
-    ctx.fillStyle = i === dimmedIndex ? 'rgba(226, 232, 240, 0.45)' : '#ffffff';
-    ctx.fillText(truncate(names[i] ?? '', 14), 0, 0);
+    ctx.rotate(label.angle);
+    ctx.translate(label.radius, 4);
+    ctx.fillStyle = wheelLabelFill(label.dimmed);
+    ctx.fillText(label.text, 0, 0);
     ctx.restore();
   }
 

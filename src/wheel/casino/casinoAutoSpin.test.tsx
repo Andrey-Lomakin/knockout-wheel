@@ -33,6 +33,9 @@ function Harness() {
       spinning={game.spinning}
       durationSec={game.spinDuration}
       spinDuration={game.spinDuration}
+      renderer={game.renderer}
+      debugHideWheel={false}
+      debugParticles={false}
       lastResult={game.lastResult}
       autoSpin={game.autoSpin}
       autoRunning={game.autoActive}

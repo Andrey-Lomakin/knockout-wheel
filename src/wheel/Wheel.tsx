@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { WheelParticipant } from '../game/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RendererKind, WheelParticipant } from '../game/types';
 import { useWheelAnimation } from '../hooks/useWheelAnimation';
 import { useMemes } from '../hooks/useMemes';
 import { buildSegments } from './wheelModel';
-import { drawWheel } from './wheelDraw';
+import { resolveRenderer } from './renderers/webglSupport';
+import WheelCanvas from './WheelCanvas';
 import SpinButton from './SpinButton';
 import OutBanner from './OutBanner';
 import CasinoOverlay from './casino/CasinoOverlay';
@@ -27,6 +28,12 @@ interface WheelProps {
   lastOut: Announcement | null;
   /** Задержавшийся на колесе выбывший: его сектор гасим. */
   dimmedId: string | null;
+  /** Выбранный слой отрисовки (с откатом на 2D внутри). */
+  renderer: RendererKind;
+  /** Отладка: не рисовать геометрию и подписи колеса. */
+  debugHideWheel?: boolean;
+  /** Отладка: искры рождаются постоянно, вне casino-фазы. */
+  debugParticles?: boolean;
   onSpinRequest: () => void;
   onSpinStart: () => void;
   onSpinEnd: (winner: WheelParticipant) => void;
@@ -43,14 +50,13 @@ export default function Wheel({
   roundRevision,
   lastOut,
   dimmedId,
+  renderer,
+  debugHideWheel = false,
+  debugParticles = false,
   onSpinRequest,
   onSpinStart,
   onSpinEnd,
 }: WheelProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  // CSS-размер стороны канваса; обновляется по ResizeObserver, а не читается каждый кадр.
-  const [size, setSize] = useState(0);
-
   const { spinVideo, hasVideos, showRandom, hide } = useMemes();
   const {
     phase: casinoPhase,
@@ -62,7 +68,7 @@ export default function Wheel({
     getState: getCasinoState,
   } = useCasinoSpin();
   const forceNormalSpinRef = useRef(false);
-  const { rotation, runSpin, cancelPendingRespin } = useWheelAnimation({
+  const { getRotation, subscribe, runSpin, cancelPendingRespin } = useWheelAnimation({
     participants,
     durationSec,
     spinning,
@@ -103,21 +109,8 @@ export default function Wheel({
     }
   }, [spinSignal, runSpin]);
 
-  // Следим за реальным размером канваса — иначе после ресайза окна колесо оставалось бы
-  // нарисованным в старом разрешении до следующего спина.
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const update = () => setSize(canvas.clientWidth);
-    update();
-
-    const observer = new ResizeObserver(update);
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  }, []);
-
   const segments = useMemo(() => buildSegments(participants), [participants]);
+  const names = useMemo(() => participants.map((p) => p.name), [participants]);
 
   // Индекс погасшего сектора: выбывший держится на колесе до следующего спина.
   const dimmedIndex = dimmedId ? participants.findIndex((p) => p.id === dimmedId) : -1;
@@ -138,23 +131,6 @@ export default function Wheel({
     resetCasinoSpin();
   }, [roundRevision, resetCasinoSpin, cancelPendingRespin]);
 
-  // Отрисовка колеса при изменении поворота, состава или размера.
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    drawWheel(
-      canvas,
-      ctx,
-      size,
-      segments,
-      participants.map((p) => p.name),
-      rotation,
-      dimmedIndex,
-    );
-  }, [segments, participants, rotation, size, dimmedIndex]);
-
   // Если авто выключили (не победитель, не крутим) — убираем мем, чтобы вернуть «Крутить».
   useEffect(() => {
     if (!autoRunning && !spinning && !isChampion && spinVideo) hide();
@@ -164,13 +140,45 @@ export default function Wheel({
   const isEmpty = participants.length === 0;
   const buttonDisabled = isEmpty || spinning || !!spinVideo;
 
+  // Рантайм-откат WebGL→2D должен доехать до оверлея: иначе casino-огни
+  // остались бы выключены (их рисует только WebGL), а класс сцены — «webgl».
+  const [webglFailed, setWebglFailed] = useState(false);
+  useEffect(() => {
+    setWebglFailed(false);
+  }, [renderer]);
+  const handleRendererFallback = useCallback(() => setWebglFailed(true), []);
+  const effectiveRenderer = webglFailed ? 'canvas2d' : resolveRenderer(renderer);
+
   return (
-    <div className={`wheel-wrap ${isEmpty ? 'is-empty' : ''}`}>
-      <canvas ref={canvasRef} className="wheel-canvas" />
+    <div
+      className={`wheel-wrap ${isEmpty ? 'is-empty' : ''} ${
+        effectiveRenderer === 'webgl2' ? 'is-webgl' : ''
+      }`}
+    >
+      <WheelCanvas
+        key={effectiveRenderer}
+        renderer={effectiveRenderer}
+        segments={segments}
+        names={names}
+        dimmedIndex={dimmedIndex}
+        spinning={spinning}
+        casinoGlow={casinoPhase !== 'idle'}
+        casinoGlowRunning={casinoPhase === 'result'}
+        debugHideWheel={debugHideWheel}
+        debugParticles={debugParticles}
+        getRotation={getRotation}
+        subscribe={subscribe}
+        onFallback={handleRendererFallback}
+      />
       {isEmpty && <p className="wheel-empty">Добавьте участников</p>}
       <div className="wheel-pointer" />
       <OutBanner announcement={lastOut} />
-      <CasinoOverlay phase={casinoPhase} outcome={casinoOutcome} durationSec={durationSec} />
+      <CasinoOverlay
+        phase={casinoPhase}
+        outcome={casinoOutcome}
+        durationSec={durationSec}
+        renderer={effectiveRenderer}
+      />
       {isChampion ? (
         <div className="spin-btn champion-meme" aria-label="Победитель">
           {spinVideo ? (

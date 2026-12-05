@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Participant, Podium, Weight } from '../game/types';
 import ParticipantRow from './ParticipantRow';
+import './participants.css';
 import { getPlaceIcon } from '../lib/placeIcons';
 import type { MedalPlace } from '../lib/placeIcons';
 

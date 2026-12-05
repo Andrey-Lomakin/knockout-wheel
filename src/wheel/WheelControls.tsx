@@ -8,8 +8,14 @@ interface WheelControlsProps {
   onAutoChange: () => void;
 }
 
-/** Панель управления: выбор длительности и автоматическая прокрутка. */
-export default function WheelControls({ spinDuration, autoSpin, disabled, onChange, onAutoChange }: WheelControlsProps) {
+/** Панель управления: длительность и автоматическая прокрутка. */
+export default function WheelControls({
+  spinDuration,
+  autoSpin,
+  disabled,
+  onChange,
+  onAutoChange,
+}: WheelControlsProps) {
   return (
     <div className="controls">
       <label className="control">
