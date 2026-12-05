@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RendererKind, WheelParticipant } from '../game/types';
 import { useWheelAnimation } from '../hooks/useWheelAnimation';
 import { useMemes } from '../hooks/useMemes';
@@ -133,7 +133,15 @@ export default function Wheel({
   // Кнопка некликабельна, пока показывается мем (спин или пауза авто).
   const isEmpty = participants.length === 0;
   const buttonDisabled = isEmpty || spinning || !!spinVideo;
-  const effectiveRenderer = resolveRenderer(renderer);
+
+  // Рантайм-откат WebGL→2D должен доехать до оверлея: иначе casino-огни
+  // остались бы выключены (их рисует только WebGL), а класс сцены — «webgl».
+  const [webglFailed, setWebglFailed] = useState(false);
+  useEffect(() => {
+    setWebglFailed(false);
+  }, [renderer]);
+  const handleRendererFallback = useCallback(() => setWebglFailed(true), []);
+  const effectiveRenderer = webglFailed ? 'canvas2d' : resolveRenderer(renderer);
 
   return (
     <div
@@ -147,13 +155,22 @@ export default function Wheel({
         segments={segments}
         names={names}
         dimmedIndex={dimmedIndex}
+        spinning={spinning}
+        casinoGlow={casinoPhase !== 'idle'}
+        casinoGlowRunning={casinoPhase === 'result'}
         getRotation={getRotation}
         subscribe={subscribe}
+        onFallback={handleRendererFallback}
       />
       {isEmpty && <p className="wheel-empty">Добавьте участников</p>}
       <div className="wheel-pointer" />
       <OutBanner announcement={lastOut} />
-      <CasinoOverlay phase={casinoPhase} outcome={casinoOutcome} durationSec={durationSec} />
+      <CasinoOverlay
+        phase={casinoPhase}
+        outcome={casinoOutcome}
+        durationSec={durationSec}
+        renderer={effectiveRenderer}
+      />
       {isChampion ? (
         <div className="spin-btn champion-meme" aria-label="Победитель">
           {spinVideo ? (

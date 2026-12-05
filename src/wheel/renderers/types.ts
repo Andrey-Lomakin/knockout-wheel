@@ -11,6 +11,10 @@ export interface WheelScene {
   names: string[];
   rotation: number;
   dimmedIndex: number;
+  /** Включён ли casino-эффект: колесо пульсирует жёлтым свечением (только WebGL). */
+  casinoGlow?: boolean;
+  /** Фаза пульсации (рад), меняется каждый кадр. */
+  glowPhase?: number;
 }
 
 export interface WheelRenderer {

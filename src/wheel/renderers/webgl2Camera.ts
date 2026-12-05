@@ -1,6 +1,7 @@
 import {
   WHEEL_EXTRUSION_RATIO,
   WHEEL_TILT,
+  WHEEL_VERTICAL_SHIFT,
   wheelRadius,
 } from '../wheelTheme';
 
@@ -51,7 +52,9 @@ export function cameraMetrics(
   const halfSize = size / 2;
   const radius = wheelRadius(size);
   const height = radius * config.extrusionRatio;
-  const topTarget = halfSize > 0 ? radius / halfSize : 1;
+  // Сдвиг вниз: 0.02 размера в CSS px = 0.04 в NDC (полный диапазон 2).
+  const shiftNdc = WHEEL_VERTICAL_SHIFT * 2;
+  const topTarget = halfSize > 0 ? radius / halfSize - shiftNdc : 1 - shiftNdc;
   const cosTilt = Math.cos(config.tilt);
   const sinTilt = Math.sin(config.tilt);
   const top = halfSize > 0 ? (radius * cosTilt + height * sinTilt) / halfSize : 0;

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { WHEEL_EXTRUSION_RATIO, WHEEL_TILT, wheelRadius } from '../wheelTheme';
+import {
+  WHEEL_EXTRUSION_RATIO,
+  WHEEL_TILT,
+  WHEEL_VERTICAL_SHIFT,
+  wheelRadius,
+} from '../wheelTheme';
 import {
   cameraMetrics,
   computeMvp,
@@ -18,10 +23,10 @@ function rimPoint(angle: number, z: number): Vec3 {
 }
 
 describe('cameraMetrics', () => {
-  it('считает толщину как долю радиуса и верхний край как у 2D-круга', () => {
+  it('считает толщину как долю радиуса и верхний край со сдвигом вниз', () => {
     expect(metrics.radius).toBeCloseTo(R);
     expect(metrics.height).toBeCloseTo(H);
-    expect(metrics.topTarget).toBeCloseTo(1 - 4 / SIZE);
+    expect(metrics.topTarget).toBeCloseTo(1 - 4 / SIZE - WHEEL_VERTICAL_SHIFT * 2);
   });
 });
 
@@ -47,7 +52,8 @@ describe('projectPoint', () => {
     const top = projectPoint({ x: 0, y: -R, z: 0 }, 0, SIZE, config);
     const bottom = projectPoint({ x: 0, y: R, z: 0 }, 0, SIZE, config);
     expect(top.y).toBeCloseTo(metrics.topTarget, 6);
-    expect(bottom.y).toBeCloseTo(-metrics.topTarget, 6);
+    // Низ круга на 2R/halfSize ниже верха (сдвиг уже учтён в topTarget).
+    expect(bottom.y).toBeCloseTo(metrics.topTarget - (2 * R) / (SIZE / 2), 6);
   });
 
   it('верхняя грань лежит ближе к камере, чем нижний край стенки', () => {

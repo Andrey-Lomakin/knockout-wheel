@@ -11,10 +11,28 @@ interface WheelCanvasProps {
   names: string[];
   dimmedIndex: number;
   renderer: RendererKind;
+  /** Идёт ли вращение колеса (кадры приходят через `subscribe`). */
+  spinning?: boolean;
+  /** Включён ли casino-эффект (WebGL пульсирует свечением колеса). */
+  casinoGlow?: boolean;
+  /** Нужен ли собственный rAF для пульсации (фаза result, когда колесо уже стоит). */
+  casinoGlowRunning?: boolean;
   /** Актуальный угол без React-состояния. */
   getRotation: () => number;
   /** Подписка на кадры анимации: `(rotation) => unsubscribe`. */
   subscribe: (listener: (rotation: number) => void) => () => void;
+  /** WebGL не пережил потерю контекста — родитель должен перейти на Canvas 2D. */
+  onFallback?: () => void;
+}
+
+/** Период пульсации casino-свечения колеса. */
+const GLOW_PULSE_MS = 1200;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
 }
 
 /**
@@ -26,8 +44,12 @@ export default function WheelCanvas({
   names,
   dimmedIndex,
   renderer,
+  spinning = false,
+  casinoGlow = false,
+  casinoGlowRunning = false,
   getRotation,
   subscribe,
+  onFallback,
 }: WheelCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // CSS-размер стороны канваса; обновляется по ResizeObserver, а не читается каждый кадр.
@@ -37,15 +59,18 @@ export default function WheelCanvas({
   const rendererRef = useRef<WheelRenderer | null>(null);
 
   const scene = useMemo(
-    () => ({ size, segments, names, dimmedIndex }),
-    [size, segments, names, dimmedIndex],
+    () => ({ size, segments, names, dimmedIndex, casinoGlow }),
+    [size, segments, names, dimmedIndex, casinoGlow],
   );
   const sceneRef = useLatest(scene);
 
   // Кадровая отрисовка без участия React: угол приходит из анимации или читается из ref.
   const drawScene = useCallback(
     (rotation: number = getRotation()) => {
-      rendererRef.current?.draw({ ...sceneRef(), rotation });
+      const glowPhase = prefersReducedMotion()
+        ? 0
+        : ((performance.now() % GLOW_PULSE_MS) / GLOW_PULSE_MS) * Math.PI * 2;
+      rendererRef.current?.draw({ ...sceneRef(), rotation, glowPhase });
     },
     [sceneRef, getRotation],
   );
@@ -60,12 +85,14 @@ export default function WheelCanvas({
           // Контекст не восстановился — перемонтируем canvas и уходим на Canvas 2D.
           setWebglFailed(true);
           setCanvasKey((key) => key + 1);
+          onFallback?.();
         },
       });
       if (!created) {
         // Канвас уже привязан к WebGL2; для Canvas 2D нужен новый элемент.
         setWebglFailed(true);
         setCanvasKey((key) => key + 1);
+        onFallback?.();
         return;
       }
       rendererRef.current = created;
@@ -83,7 +110,7 @@ export default function WheelCanvas({
       created?.dispose();
       rendererRef.current = null;
     };
-  }, [renderer, webglFailed, canvasKey, drawScene]);
+  }, [renderer, webglFailed, canvasKey, drawScene, onFallback]);
 
   // Следим за реальным размером канваса — иначе после ресайза окна колесо оставалось бы
   // нарисованным в старом разрешении до следующего спина.
@@ -106,6 +133,19 @@ export default function WheelCanvas({
 
   // Кадры анимации приходят напрямую из rAF-хука, минуя React-рендер.
   useEffect(() => subscribe(drawScene), [subscribe, drawScene]);
+
+  // Свечение пульсирует и после остановки колеса (фаза result живёт до следующего спина).
+  // Во время вращения кадры уже даёт `subscribe`, поэтому свой цикл не запускаем.
+  useEffect(() => {
+    if (!casinoGlowRunning || spinning || prefersReducedMotion()) return;
+    let frame = 0;
+    const tick = () => {
+      drawScene();
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [casinoGlowRunning, spinning, drawScene]);
 
   return <canvas key={canvasKey} ref={canvasRef} className="wheel-canvas" />;
 }

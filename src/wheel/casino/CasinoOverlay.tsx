@@ -1,4 +1,6 @@
+import type { RendererKind } from '../../game/types';
 import { CASINO_CONFIG } from './casinoConfig';
+import CasinoLights from './CasinoLights';
 import SlotReel from './SlotReel';
 import type { CasinoOutcome, CasinoPhase } from './casinoModel';
 import './casino.css';
@@ -7,10 +9,16 @@ interface CasinoOverlayProps {
   phase: CasinoPhase;
   outcome: CasinoOutcome | null;
   durationSec: number;
+  renderer: RendererKind;
 }
 
 /** Презентационный слой casino-фичи. Не знает об участниках и игровом рандоме. */
-export default function CasinoOverlay({ phase, outcome, durationSec }: CasinoOverlayProps) {
+export default function CasinoOverlay({
+  phase,
+  outcome,
+  durationSec,
+  renderer,
+}: CasinoOverlayProps) {
   if (phase === 'idle' || !outcome) return null;
 
   const spinEndMs = durationSec * 1000;
@@ -22,7 +30,7 @@ export default function CasinoOverlay({ phase, outcome, durationSec }: CasinoOve
 
   return (
     <div className="casino-layer" aria-hidden="true">
-      <div className="casino-frame" />
+      <CasinoLights renderer={renderer} />
       <div className={`casino-machine ${phase === 'result' ? 'is-result' : ''} ${resultClass}`}>
         {title !== null && <span className="casino-machine-title">{title}</span>}
         <div className="casino-reels">

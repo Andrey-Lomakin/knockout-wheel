@@ -31,6 +31,8 @@ uniform float u_tiltSin;
 uniform vec3 u_lightDir;
 uniform float u_ambient;
 uniform float u_intensity;
+uniform float u_casinoGlow;
+uniform vec3 u_casinoColor;
 out vec4 v_color;
 void main() {
   vec3 n = vec3(
@@ -45,7 +47,7 @@ void main() {
   );
   float diffuse = max(dot(normalize(n), normalize(u_lightDir)), 0.0);
   float light = u_ambient + diffuse * u_intensity;
-  v_color = vec4(a_color.rgb * light, a_color.a);
+  v_color = vec4(a_color.rgb * light + u_casinoColor * u_casinoGlow, a_color.a);
   gl_Position = u_mvp * vec4(a_position, 1.0);
 }`;
 
@@ -75,11 +77,15 @@ uniform vec4 u_color;
 out vec4 outColor;
 void main() {
   vec4 tex = texture(u_texture, v_uv);
-  outColor = vec4(u_color.rgb, tex.a * u_color.a);
+  // RGB берём из текстуры: так чёрная обводка остаётся чёрной,
+  // а u_color лишь тонирует белую заливку (например, для погасшей подписи).
+  outColor = vec4(tex.rgb * u_color.rgb, tex.a * u_color.a);
 }`;
 
 const WHITE: WheelColor = hexToRgba(WHEEL_LABEL_COLOR);
 const DIMMED_LABEL: WheelColor = WHEEL_DIMMED_LABEL_COLOR;
+/** Тёплый оттенок casino-свечения колеса. */
+const CASINO_GLOW_COLOR = hexToRgba('#fde68a');
 const MAX_LABEL_TEXTURES = 200;
 const MAX_ANISOTROPY = 4;
 const MAX_RESTORE_ATTEMPTS = 3;
@@ -103,6 +109,8 @@ interface ShapeResources extends MvpUniform {
   lightDir: WebGLUniformLocation;
   ambient: WebGLUniformLocation;
   intensity: WebGLUniformLocation;
+  casinoGlow: WebGLUniformLocation;
+  casinoColor: WebGLUniformLocation;
 }
 
 interface LabelResources extends MvpUniform {
@@ -236,8 +244,16 @@ function createLabelTexture(
   ctx.font = font;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'alphabetic';
+  const textX = widthDevice - paddingDevice;
+  const textY = heightDevice - paddingDevice;
+  // Тонкая чёрная обводка отделяет имя от яркого сектора.
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+  ctx.lineWidth = Math.max(1, fontSize * dpr * 0.18);
+  ctx.strokeStyle = '#000000';
+  ctx.strokeText(text, textX, textY);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(text, widthDevice - paddingDevice, heightDevice - paddingDevice);
+  ctx.fillText(text, textX, textY);
 
   const texture = gl.createTexture();
   if (!texture) return null;
@@ -318,6 +334,8 @@ export function createWebgl2Renderer(
       lightDir: uniformLocation(gl, shapeProgram, 'u_lightDir'),
       ambient: uniformLocation(gl, shapeProgram, 'u_ambient'),
       intensity: uniformLocation(gl, shapeProgram, 'u_intensity'),
+      casinoGlow: uniformLocation(gl, shapeProgram, 'u_casinoGlow'),
+      casinoColor: uniformLocation(gl, shapeProgram, 'u_casinoColor'),
     };
 
     // Освещение и наклон постоянны — задаём один раз на программу.
@@ -327,6 +345,12 @@ export function createWebgl2Renderer(
     gl.uniform3f(shape.lightDir, WHEEL_LIGHT_DIR[0], WHEEL_LIGHT_DIR[1], WHEEL_LIGHT_DIR[2]);
     gl.uniform1f(shape.ambient, WHEEL_AMBIENT);
     gl.uniform1f(shape.intensity, WHEEL_LIGHT_INTENSITY);
+    gl.uniform3f(
+      shape.casinoColor,
+      CASINO_GLOW_COLOR.r,
+      CASINO_GLOW_COLOR.g,
+      CASINO_GLOW_COLOR.b,
+    );
 
     return {
       shape,
@@ -418,6 +442,11 @@ export function createWebgl2Renderer(
     gl.vertexAttribPointer(shape.color, 4, gl.FLOAT, false, stride, 24);
     gl.uniform1f(shape.cos, Math.cos(scene.rotation));
     gl.uniform1f(shape.sin, Math.sin(scene.rotation));
+    // Casino: тёплое свечение колеса, плавно пульсирующее от фазы.
+    const pulse = scene.casinoGlow
+      ? 0.12 + 0.38 * (0.5 + 0.5 * Math.sin(scene.glowPhase ?? 0))
+      : 0;
+    gl.uniform1f(shape.casinoGlow, pulse);
     setMvp(shape, scene);
     gl.drawArrays(gl.TRIANGLES, 0, geometryVertexCount);
   }

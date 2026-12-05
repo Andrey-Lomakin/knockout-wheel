@@ -156,6 +156,9 @@ describe('Wheel — реакция на сигнал спина', () => {
     await act(async () => {
       rerender(<Wheel {...props} spinSignal={1} />);
     });
+    // В приложении spinning держится true до конца серии; так огни не запускают
+    // собственный rAF во время паузы джекпота.
+    rerender(<Wheel {...props} spinSignal={1} spinning={true} />);
     now = 3000;
     await act(async () => frames[0](now));
 
@@ -196,11 +199,12 @@ describe('Wheel — реакция на сигнал спина', () => {
     await flush();
 
     rerender(<Wheel {...props} spinSignal={1} />);
+    rerender(<Wheel {...props} spinSignal={1} spinning={true} />);
     now = 3000;
     await act(async () => frames[0](now));
     expect(screen.getByText('JACKPOT')).toBeTruthy();
 
-    rerender(<Wheel {...props} spinSignal={1} roundRevision={1} />);
+    rerender(<Wheel {...props} spinSignal={1} spinning={true} roundRevision={1} />);
     await act(async () => vi.advanceTimersByTime(1000));
 
     expect(props.onSpinStart).toHaveBeenCalledTimes(1);

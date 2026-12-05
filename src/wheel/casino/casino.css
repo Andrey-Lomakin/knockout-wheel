@@ -9,6 +9,11 @@
   z-index: 4;
 }
 
+/*
+  Рамка для Canvas 2D: прежний круглый dotted-border с вращением.
+  В WebGL этот слой не рендерится — вместо огней рендерер пульсирует
+  тёплым свечением самого колеса (шейдер в renderers/webgl2Renderer.ts).
+*/
 .casino-frame {
   inset: -12px;
   border: 8px dotted #fde68a;
