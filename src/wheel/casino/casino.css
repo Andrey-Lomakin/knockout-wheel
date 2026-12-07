@@ -16,11 +16,24 @@
 */
 .casino-frame {
   inset: -12px;
-  border: 8px dotted #fde68a;
   border-radius: 50%;
   box-shadow:
     0 0 18px #f59e0b,
     inset 0 0 18px #f59e0b;
+  /*
+    Крутим внутренний слой, а не сам квадратный контейнер: иначе при повороте
+    его transformed bounding box растёт до диагонали и дёргает скроллбар страницы.
+    `overflow: hidden` обрезает повёрнутый слой по кругу контейнера.
+  */
+  overflow: hidden;
+}
+
+.casino-frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 8px dotted #fde68a;
+  border-radius: 50%;
   animation: casino-lights 0.8s linear infinite;
   will-change: transform;
 }
@@ -115,7 +128,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .casino-frame,
+  .casino-frame::before,
   .casino-reel-track {
     animation: none;
   }
