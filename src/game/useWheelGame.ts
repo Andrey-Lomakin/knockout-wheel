@@ -5,6 +5,7 @@ import { computeElimination, nextAutoAction, selectPodium } from './model';
 import type { Announcement } from './model';
 import { celebratePlace, celebrateWinner } from '../lib/confetti';
 import useLatest from '../hooks/useLatest';
+import { supportsWebGL2 } from '../wheel/renderers/webglSupport';
 import type { Participant, RendererKind, Weight, WheelParticipant } from './types';
 
 /**
@@ -27,8 +28,11 @@ export function useWheelGame() {
   // Своего таймера у неё нет намеренно — он бы разъехался с паузой авто-прокрутки.
   const [lastOut, setLastOut] = useState<Announcement | null>(null);
   const [spinDuration, setSpinDuration] = useState(5);
-  // Слой отрисовки колеса — только в рамках сессии, по умолчанию Canvas 2D.
-  const [renderer, setRenderer] = useState<RendererKind>('canvas2d');
+  // Слой отрисовки колеса — только в рамках сессии. По умолчанию WebGL2,
+  // если он доступен; иначе сразу Canvas 2D (плюс рантайм-откат в `Wheel`).
+  const [renderer, setRenderer] = useState<RendererKind>(() =>
+    supportsWebGL2() ? 'webgl2' : 'canvas2d',
+  );
   // Порядок выбывания живёт только в рамках сессии — после перезагрузки сбрасывается.
   const [eliminatedIds, setEliminatedIds] = useState<string[]>([]);
   // Выбывший остаётся НА КОЛЕСЕ до следующего спина: иначе сектор исчезает в тот же миг,

@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import type { RendererKind } from '../game/types';
-import { supportsWebGL2 } from '../wheel/renderers/webglSupport';
-import './options.css';
+import { useState } from "react";
+import type { RendererKind } from "../game/types";
+import { supportsWebGL2 } from "../wheel/renderers/webglSupport";
+import "./options.css";
 
 interface OptionsProps {
   renderer: RendererKind;
@@ -53,10 +53,10 @@ export default function Options({
             onChange={(e) => onRendererChange(e.target.value as RendererKind)}
             disabled={disabled || !webglSupported}
           >
-            <option value="canvas2d">Canvas 2D</option>
             <option value="webgl2" disabled={!webglSupported}>
               WebGL2
             </option>
+            <option value="canvas2d">Canvas 2D</option>
           </select>
         </div>
 
